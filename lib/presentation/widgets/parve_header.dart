@@ -21,23 +21,15 @@ class ParveHeader extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Top Bar: Logo, Location Title, and Notification Bell
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            // PARVE Official Circular Gold Logo Badge
             Container(
               width: 42,
               height: 42,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 border: Border.all(color: AppColors.goldBorder, width: 1.2),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.goldPrimary.withValues(alpha: 0.15),
-                    blurRadius: 8,
-                  ),
-                ],
               ),
               child: ClipOval(
                 child: Image.asset(
@@ -47,12 +39,20 @@ class ParveHeader extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-
-            // Location & Role title
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  const Text(
+                    'TERMINAL OPERASIONAL PETUGAS',
+                    style: TextStyle(
+                      color: AppColors.goldPrimary,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.0,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
                   Text(
                     officer.location,
                     style: const TextStyle(
@@ -62,31 +62,20 @@ class ParveHeader extends StatelessWidget {
                       letterSpacing: -0.2,
                     ),
                   ),
-                  const SizedBox(height: 1),
-                  const Text(
-                    'Petugas Parkir',
-                    style: TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w400,
-                    ),
-                  ),
                 ],
               ),
             ),
-
-            // Notification Bell with badge
             Material(
               color: Colors.transparent,
               child: InkWell(
                 onTap: onNotificationTap,
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(12),
                 child: Container(
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
                     color: AppColors.card,
-                    shape: BoxShape.circle,
+                    borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: AppColors.border, width: 1),
                   ),
                   child: Stack(
@@ -117,9 +106,7 @@ class ParveHeader extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 14),
-
-        // Officer Info Card (Avatar, Name, Shift, Status Bertugas)
+        const SizedBox(height: 12),
         InkWell(
           onTap: onSwitchOfficer,
           borderRadius: BorderRadius.circular(12),
@@ -128,79 +115,101 @@ class ParveHeader extends StatelessWidget {
             decoration: BoxDecoration(
               color: AppColors.surface,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppColors.border.withValues(alpha: 0.6), width: 1),
+              border: Border.all(
+                color: AppColors.border.withValues(alpha: 0.7),
+                width: 1,
+              ),
             ),
             child: Row(
               children: [
-                // Initials Circle
                 Container(
-                  width: 36,
-                  height: 36,
+                  width: 34,
+                  height: 34,
                   decoration: BoxDecoration(
-                    color: const Color(0xFF262933),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: AppColors.border, width: 1),
+                    color: AppColors.goldDarkBg,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppColors.goldBorder, width: 1),
                   ),
                   child: Center(
                     child: Text(
                       officer.initials,
                       style: const TextStyle(
-                        color: AppColors.textPrimary,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
+                        color: AppColors.goldPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
                         letterSpacing: 0.5,
                       ),
                     ),
                   ),
                 ),
                 const SizedBox(width: 10),
-
-                // Name & Shift
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        officer.name,
-                        style: const TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
+                      Row(
+                        children: [
+                          Text(
+                            officer.name,
+                            style: const TextStyle(
+                              color: AppColors.textPrimary,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          if (officer.officerId.isNotEmpty) ...[
+                            const SizedBox(width: 6),
+                            Text(
+                              '· ${officer.officerId}',
+                              style: const TextStyle(
+                                color: AppColors.textMuted,
+                                fontSize: 11.5,
+                                fontFamily: 'monospace',
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        officer.shift,
+                        '${officer.shift} · Ketuk untuk ganti pos/shift',
                         style: const TextStyle(
-                          color: AppColors.textMuted,
-                          fontSize: 11.5,
+                          color: AppColors.textSecondary,
+                          fontSize: 11,
                         ),
                       ),
                     ],
                   ),
                 ),
-
-                // "Bertugas" Green Indicator
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.successGreenDark,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: AppColors.successGreenBorder),
+                  ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Container(
-                        width: 7,
-                        height: 7,
+                        width: 6,
+                        height: 6,
                         decoration: const BoxDecoration(
                           color: AppColors.successGreen,
                           shape: BoxShape.circle,
                         ),
                       ),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 5),
                       const Text(
-                        'Bertugas',
+                        'SIAGA',
                         style: TextStyle(
                           color: AppColors.successGreen,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.6,
                         ),
                       ),
                     ],

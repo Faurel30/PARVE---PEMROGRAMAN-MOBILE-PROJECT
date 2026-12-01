@@ -27,11 +27,11 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
   int _currentTab = 0; // 0: Kendaraan, 1: Slot Parkir, 2: Notifikasi
   late Officer _currentOfficer;
 
-  // List of vehicles (Mau diparkir, terparkir, mau diambil, sudah keluar)
-  final List<ValetVehicle> _vehicles = ValetVehicle.generateSampleVehicles();
+  List<ValetVehicle> _vehicles = SupabaseService.instance.currentVehicles;
+  List<OfficerNotification> _notifications =
+      SupabaseService.instance.currentNotifications;
 
-  // List of notifications – diinisialisasi dari status semua kendaraan
-  late List<OfficerNotification> _notifications;
+  StreamSubscription<List<ValetVehicle>>? _vehicleSubscription;
   StreamSubscription<List<OfficerNotification>>? _notifSubscription;
 
   @override
@@ -39,54 +39,70 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
     super.initState();
     _currentOfficer = widget.initialOfficer ??
         AuthService.instance.currentOfficer ??
-        Officer.rizky;
+        Officer.andi;
 
-    // Inisialisasi notifikasi dari status semua kendaraan saat ini
-    _notifications = OfficerNotification.generateInitialNotifications(_vehicles);
+    _vehicleSubscription =
+        SupabaseService.instance.streamVehicles().listen((vehicles) {
+      if (mounted && vehicles.isNotEmpty) {
+        setState(() {
+          _vehicles = List.from(vehicles);
+        });
+      }
+    });
 
-    // Berlangganan stream realtime Supabase / lokal
-    _notifSubscription = SupabaseService.instance.streamNotifications().listen((notifs) {
+    _notifSubscription =
+        SupabaseService.instance.streamNotifications().listen((notifs) {
       if (mounted && notifs.isNotEmpty) {
         setState(() {
           _notifications = List.from(notifs);
         });
       }
     });
+
+    SupabaseService.instance.fetchAndSyncTickets();
   }
 
   @override
   void dispose() {
+    _vehicleSubscription?.cancel();
     _notifSubscription?.cancel();
     super.dispose();
   }
 
   void _onAddNewVehicle(ValetVehicle newVehicle, OfficerNotification newNotif) {
-    setState(() {
-      _vehicles.insert(0, newVehicle);
-    });
-    SupabaseService.instance.sendNotification(newNotif);
+    SupabaseService.instance.insertWalkInVehicleToSupabase(
+      newVehicle,
+      notification: newNotif,
+    );
   }
 
-  void _onUpdateVehicle(ValetVehicle updatedVehicle, OfficerNotification? newNotif) {
-    setState(() {
-      final index = _vehicles.indexWhere((v) => v.id == updatedVehicle.id);
-      if (index != -1) {
-        _vehicles[index] = updatedVehicle;
-      }
-    });
-    if (newNotif != null) {
-      SupabaseService.instance.sendNotification(newNotif);
-      // Tampilkan snackbar notifikasi status baru
+  void _onUpdateVehicle(
+    ValetVehicle updatedVehicle,
+    OfficerNotification? newNotif,
+  ) {
+    SupabaseService.instance.updateVehicleInSupabase(
+      updatedVehicle,
+      notification: newNotif,
+    );
+
+    if (newNotif != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Row(
             children: [
-              const Icon(Icons.notifications_active_rounded, color: Colors.white, size: 18),
+              const Icon(
+                Icons.check_circle_outline_rounded,
+                color: AppColors.goldPrimary,
+                size: 18,
+              ),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  newNotif.title,
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                  '${newNotif.title} (${updatedVehicle.plateNumber})',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],
@@ -94,10 +110,12 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
           backgroundColor: const Color(0xFF1E2129),
           behavior: SnackBarBehavior.floating,
           margin: const EdgeInsets.all(14),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
           action: SnackBarAction(
-            label: 'Lihat',
-            textColor: const Color(0xFFE5A93C),
+            label: 'Log',
+            textColor: AppColors.goldPrimary,
             onPressed: () => setState(() => _currentTab = 2),
           ),
         ),
@@ -108,18 +126,12 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
   void _switchToNotifications() {
     setState(() {
       _currentTab = 2;
-      // Per Figma Screen 3, Petugas for notifications is Fajar Hidayat
-      _currentOfficer = Officer.fajar;
     });
   }
 
   void _switchToVehicles() {
     setState(() {
       _currentTab = 0;
-      // Return to active officer
-      if (_currentOfficer.initials == 'FH' && widget.initialOfficer != null) {
-        _currentOfficer = widget.initialOfficer!;
-      }
     });
   }
 
@@ -196,7 +208,10 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
                       ),
                     ),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
                       decoration: BoxDecoration(
                         color: AppColors.successGreenDark,
                         borderRadius: BorderRadius.circular(6),
@@ -212,11 +227,69 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
                 const Divider(color: AppColors.divider, height: 1),
                 const SizedBox(height: 12),
-
-                // Shift Handover / Switch Officer
+                const Text(
+                  'GANTI LOKASI PENUGASAN MALL:',
+                  style: TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.7,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: Officer.officialMalls.map((mall) {
+                    final isCurrent =
+                        _currentOfficer.location.toLowerCase() ==
+                            mall.toLowerCase();
+                    return InkWell(
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        setState(() {
+                          _currentOfficer =
+                              _currentOfficer.copyWith(location: mall);
+                        });
+                      },
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isCurrent
+                              ? AppColors.goldDarkBg
+                              : AppColors.card,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: isCurrent
+                                ? AppColors.goldPrimary
+                                : AppColors.border,
+                          ),
+                        ),
+                        child: Text(
+                          mall,
+                          style: TextStyle(
+                            color: isCurrent
+                                ? AppColors.goldPrimary
+                                : AppColors.textSecondary,
+                            fontSize: 11.5,
+                            fontWeight:
+                                isCurrent ? FontWeight.w700 : FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 14),
+                const Divider(color: AppColors.divider, height: 1),
+                const SizedBox(height: 8),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: Container(
@@ -225,23 +298,31 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
                       color: AppColors.card,
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(Icons.swap_horiz_rounded, color: AppColors.goldPrimary),
+                    child: const Icon(
+                      Icons.swap_horiz_rounded,
+                      color: AppColors.goldPrimary,
+                    ),
                   ),
                   title: const Text(
-                    'Serah Terima Shift (Ganti Petugas)',
-                    style: TextStyle(color: AppColors.textPrimary, fontSize: 14, fontWeight: FontWeight.w600),
+                    'Serah Terima Shift (Ganti Personel)',
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                  subtitle: Text(
-                    'Ganti ke ${_currentOfficer.initials == "RS" ? "Fajar Hidayat" : "Rizky Saputra"}',
-                    style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                  subtitle: const Text(
+                    'Beralih cepat antar petugas shift aktif',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12,
+                    ),
                   ),
                   onTap: () {
                     Navigator.pop(ctx);
                     _toggleOfficer();
                   },
                 ),
-
-                // Logout
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: Container(
@@ -250,22 +331,34 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
                       color: const Color(0xFF3B1212),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(Icons.logout_rounded, color: Color(0xFFEF4444)),
+                    child: const Icon(
+                      Icons.logout_rounded,
+                      color: Color(0xFFEF4444),
+                    ),
                   ),
                   title: const Text(
-                    'Keluar Akun (Logout)',
-                    style: TextStyle(color: Color(0xFFEF4444), fontSize: 14, fontWeight: FontWeight.w600),
+                    'Akhiri Shift (Logout)',
+                    style: TextStyle(
+                      color: Color(0xFFEF4444),
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   subtitle: const Text(
-                    'Akhiri sesi dan kembali ke halaman selamat datang',
-                    style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                    'Keluar dari terminal operasional petugas',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12,
+                    ),
                   ),
                   onTap: () {
                     Navigator.pop(ctx);
                     AuthService.instance.logout();
                     Navigator.pushAndRemoveUntil(
                       context,
-                      MaterialPageRoute(builder: (context) => const WelcomeScreen()),
+                      MaterialPageRoute(
+                        builder: (context) => const WelcomeScreen(),
+                      ),
                       (route) => false,
                     );
                   },
@@ -280,17 +373,19 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
 
   void _toggleOfficer() {
     setState(() {
-      if (_currentOfficer.initials == 'RS') {
+      if (_currentOfficer.name == Officer.andi.name) {
+        _currentOfficer = Officer.rizky;
+      } else if (_currentOfficer.name == Officer.rizky.name) {
         _currentOfficer = Officer.fajar;
       } else {
-        _currentOfficer = Officer.rizky;
+        _currentOfficer = Officer.andi;
       }
     });
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Berganti Petugas: ${_currentOfficer.name} (${_currentOfficer.shift})',
+          'Personel aktif: ${_currentOfficer.name} (${_currentOfficer.location})',
           style: const TextStyle(color: AppColors.textPrimary, fontSize: 13),
         ),
         backgroundColor: AppColors.card,
@@ -310,10 +405,13 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
           onUpdateVehicle: _onUpdateVehicle,
           onOpenNotifications: _switchToNotifications,
           onSwitchOfficer: _showOfficerMenu,
+          onRefreshSupabase: () =>
+              SupabaseService.instance.fetchAndSyncTickets(),
         );
       case 1:
         return ParkingSlotScreen(
           officer: _currentOfficer,
+          vehicles: _vehicles,
           onOpenNotifications: _switchToNotifications,
           onSwitchOfficer: _showOfficerMenu,
         );
@@ -342,7 +440,7 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
         ),
       ),
       bottomNavigationBar: Container(
-        height: 72,
+        height: 68,
         decoration: const BoxDecoration(
           color: AppColors.navBackground,
           border: Border(
@@ -361,9 +459,11 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
 
   Widget _buildBottomNav() {
     final pendingCount = _vehicles
-        .where((v) =>
-            v.status == ValetVehicleStatus.akanDatang ||
-            v.status == ValetVehicleStatus.mauDiambil)
+        .where(
+          (v) =>
+              v.status == ValetVehicleStatus.akanDatang ||
+              v.status == ValetVehicleStatus.mauDiambil,
+        )
         .length;
 
     return Padding(
@@ -371,45 +471,28 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceAround,
         children: [
-          // Tab 0: Kendaraan (Utama Petugas)
           _buildNavItem(
             index: 0,
-            icon: Icons.directions_car_rounded,
-            label: 'Kendaraan',
+            icon: Icons.directions_car_outlined,
+            label: 'Antrean Valet',
             isActive: _currentTab == 0,
             badgeCount: pendingCount,
-            onTap: () {
-              setState(() {
-                _currentTab = 0;
-              });
-            },
+            onTap: () => setState(() => _currentTab = 0),
           ),
-
-          // Tab 1: Slot Parkir
           _buildNavItem(
             index: 1,
-            icon: Icons.local_parking_rounded,
-            label: 'Slot',
+            icon: Icons.grid_view_rounded,
+            label: 'Denah Slot',
             isActive: _currentTab == 1,
-            onTap: () {
-              setState(() {
-                _currentTab = 1;
-              });
-            },
+            onTap: () => setState(() => _currentTab = 1),
           ),
-
-          // Tab 2: Notifikasi
           _buildNavItem(
             index: 2,
-            icon: Icons.notifications_none_rounded,
-            label: 'Notifikasi',
+            icon: Icons.receipt_long_outlined,
+            label: 'Log Aktivitas',
             isActive: _currentTab == 2,
             badgeCount: _notifications.length,
-            onTap: () {
-              setState(() {
-                _currentTab = 2;
-              });
-            },
+            onTap: () => setState(() => _currentTab = 2),
           ),
         ],
       ),
@@ -426,16 +509,16 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
   }) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(12),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         padding: EdgeInsets.symmetric(
-          horizontal: isActive ? 12 : 8,
-          vertical: 6,
+          horizontal: isActive ? 14 : 10,
+          vertical: 7,
         ),
         decoration: BoxDecoration(
           color: isActive ? AppColors.navActiveBg : Colors.transparent,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           border: isActive
               ? Border.all(
                   color: AppColors.goldBorder.withValues(alpha: 0.7),
@@ -446,42 +529,46 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Icon(
-                  icon,
-                  size: 19,
-                  color: isActive
-                      ? AppColors.goldPrimary
-                      : AppColors.navInactiveText,
-                ),
-                if (badgeCount > 0 && !isActive)
-                  Positioned(
-                    top: -2,
-                    right: -4,
-                    child: Container(
-                      width: 6,
-                      height: 6,
-                      decoration: const BoxDecoration(
-                        color: AppColors.goldPrimary,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ),
-              ],
+            Icon(
+              icon,
+              size: 18,
+              color: isActive
+                  ? AppColors.goldPrimary
+                  : AppColors.navInactiveText,
             ),
-            const SizedBox(width: 4),
+            const SizedBox(width: 6),
             Text(
               label,
               style: TextStyle(
                 color: isActive
                     ? AppColors.goldPrimary
                     : AppColors.navInactiveText,
-                fontSize: 11.5,
+                fontSize: 12,
                 fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
               ),
             ),
+            if (badgeCount > 0) ...[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: isActive
+                      ? AppColors.goldPrimary.withValues(alpha: 0.2)
+                      : AppColors.card,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  '$badgeCount',
+                  style: TextStyle(
+                    color: isActive
+                        ? AppColors.goldPrimary
+                        : AppColors.textSecondary,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),

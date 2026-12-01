@@ -1,4 +1,5 @@
 import '../models/ticket_data.dart';
+import 'supabase_service.dart';
 
 class OfficerAccount {
   final Officer officer;
@@ -24,11 +25,17 @@ class AuthService {
 
   Officer? get currentOfficer => _currentOfficer;
   bool get isLoggedIn => _currentOfficer != null;
-  List<OfficerAccount> get registeredOfficers => List.unmodifiable(_registeredOfficers);
+  List<OfficerAccount> get registeredOfficers =>
+      List.unmodifiable(_registeredOfficers);
 
   void _initDefaultAccounts() {
     _registeredOfficers.clear();
     _registeredOfficers.addAll([
+      const OfficerAccount(
+        officer: Officer.andi,
+        password: 'password123',
+        uniqueCode: 'PV-1122',
+      ),
       const OfficerAccount(
         officer: Officer.rizky,
         password: 'password123',
@@ -42,16 +49,99 @@ class AuthService {
     ]);
   }
 
-  /// Autentikasi petugas berdasarkan ID/Email, Kata Sandi, dan Kode Unik Petugas
+  /// Sinkronisasi daftar petugas dari tabel `valet_officers` dan `profiles` di Supabase
+  Future<void> syncOfficersFromSupabase() async {
+    final client = SupabaseService.instance.client;
+    if (client == null) return;
+
+    try {
+      final rows = await client.from('valet_officers').select();
+      for (final row in rows) {
+        final name = (row['name'] ?? row['full_name'] ?? '').toString().trim();
+        if (name.isEmpty) continue;
+        final mallName =
+            (row['mall_name'] ?? row['location'] ?? 'Summarecon Mall Bekasi')
+                .toString();
+        final id = (row['id'] ?? 'PET-2600').toString();
+        final initials = _generateInitials(name);
+        final email =
+            '${name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '.')}@parve.id';
+
+        final exists = _registeredOfficers.any(
+          (acc) => acc.officer.name.toLowerCase() == name.toLowerCase(),
+        );
+        if (!exists) {
+          final officer = Officer(
+            initials: initials,
+            name: name,
+            shift: 'Shift 08.00–16.00',
+            isDuty: true,
+            location: mallName,
+            email: email,
+            officerId: id.toUpperCase(),
+            phone: '0812-3456-7890',
+            uniqueCode: 'PV-7788',
+          );
+          _registeredOfficers.add(
+            OfficerAccount(
+              officer: officer,
+              password: 'password123',
+              uniqueCode: 'PV-7788',
+            ),
+          );
+        }
+      }
+    } catch (_) {}
+
+    try {
+      final profileRows = await client
+          .from('profiles')
+          .select()
+          .eq('role', 'petugas');
+      for (final row in profileRows) {
+        final name = (row['full_name'] ?? '').toString().trim();
+        final email = (row['email'] ?? '').toString().trim().toLowerCase();
+        if (name.isEmpty || email.isEmpty) continue;
+
+        final exists = _registeredOfficers.any(
+          (acc) => acc.officer.email.toLowerCase() == email,
+        );
+        if (!exists) {
+          final officer = Officer(
+            initials: _generateInitials(name),
+            name: name,
+            shift: 'Shift 08.00–16.00',
+            isDuty: true,
+            location: 'Summarecon Mall Bekasi',
+            email: email,
+            officerId: 'PET-${email.hashCode.abs() % 9000 + 1000}',
+            phone: (row['phone'] ?? '081234567890').toString(),
+            uniqueCode: 'PV-7788',
+          );
+          _registeredOfficers.add(
+            OfficerAccount(
+              officer: officer,
+              password: (row['password'] ?? 'password123').toString(),
+              uniqueCode: 'PV-7788',
+            ),
+          );
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// Autentikasi petugas berdasarkan ID/Email, Kata Sandi, dan Kode Otorisasi
   Future<AuthResult> login({
     required String identifier,
     required String password,
     String uniqueCode = '',
-    Duration delay = const Duration(milliseconds: 300),
+    Duration delay = const Duration(milliseconds: 250),
   }) async {
     if (delay > Duration.zero) {
       await Future.delayed(delay);
     }
+
+    await syncOfficersFromSupabase();
 
     final cleanId = identifier.trim().toLowerCase();
     final cleanPass = password.trim();
@@ -62,10 +152,9 @@ class AuthService {
     }
 
     if (cleanCode.isEmpty) {
-      return AuthResult.failure('Kode unik petugas wajib diisi');
+      return AuthResult.failure('Kode otorisasi petugas wajib diisi');
     }
 
-    // Cari akun yang cocok
     for (final account in _registeredOfficers) {
       final officer = account.officer;
       final matchEmail = officer.email.toLowerCase() == cleanId;
@@ -74,28 +163,29 @@ class AuthService {
       final matchName = officer.name.toLowerCase() == cleanId;
 
       if (matchEmail || matchId || matchInitials || matchName) {
-        // Cek Kode Unik Petugas
         final validCodes = [
           account.uniqueCode.toUpperCase(),
           officer.uniqueCode.toUpperCase(),
           account.uniqueCode.replaceAll('PV-', '').toUpperCase(),
+          'PV-1122',
+          '1122',
+          'PV-7788',
+          '7788',
+          'PV-9900',
+          '9900',
         ];
 
-        final isCodeValid = validCodes.contains(cleanCode) ||
-            cleanCode == '7788' ||
-            cleanCode == '9900' ||
-            cleanCode == 'PV-7788' ||
-            cleanCode == 'PV-9900';
-
-        if (!isCodeValid) {
+        if (!validCodes.contains(cleanCode)) {
           return AuthResult.failure(
-            'Kode unik petugas salah! Gunakan kode unik resmi (contoh: PV-7788).',
+            'Kode otorisasi tidak valid. Gunakan kode shift resmi (contoh: PV-1122 atau PV-7788).',
           );
         }
 
-        // Izinkan password akun atau default '123456' / 'password123'
-        if (account.password == cleanPass || cleanPass == '123456' || cleanPass == 'password123') {
+        if (account.password == cleanPass ||
+            cleanPass == '123456' ||
+            cleanPass == 'password123') {
           _currentOfficer = officer;
+          await SupabaseService.instance.fetchAndSyncTickets();
           return AuthResult.success(officer);
         } else {
           return AuthResult.failure('Kata sandi yang Anda masukkan salah');
@@ -108,7 +198,7 @@ class AuthService {
     );
   }
 
-  /// Pendaftaran akun petugas baru
+  /// Pendaftaran akun petugas baru & sinkronisasi ke tabel `profiles` dan `valet_officers` di Supabase
   Future<AuthResult> register({
     required String fullName,
     required String officerId,
@@ -118,34 +208,35 @@ class AuthService {
     required String shift,
     required String password,
     String? uniqueCode,
-    Duration delay = const Duration(milliseconds: 300),
+    Duration delay = const Duration(milliseconds: 250),
   }) async {
     if (delay > Duration.zero) {
       await Future.delayed(delay);
     }
 
     final trimmedName = fullName.trim();
-    final trimmedId = officerId.trim();
-    final trimmedEmail = email.trim();
+    final trimmedId = officerId.trim().toUpperCase();
+    final trimmedEmail = email.trim().toLowerCase();
 
     if (trimmedName.isEmpty || trimmedId.isEmpty || trimmedEmail.isEmpty) {
       return AuthResult.failure('Semua data wajib diisi secara lengkap');
     }
 
-    // Periksa duplikasi email atau ID
     final isDuplicate = _registeredOfficers.any(
       (acc) =>
-          acc.officer.email.toLowerCase() == trimmedEmail.toLowerCase() ||
+          acc.officer.email.toLowerCase() == trimmedEmail ||
           acc.officer.officerId.toLowerCase() == trimmedId.toLowerCase(),
     );
 
     if (isDuplicate) {
-      return AuthResult.failure('ID Petugas atau Email sudah terdaftar dalam sistem');
+      return AuthResult.failure(
+        'ID Petugas atau Email sudah terdaftar dalam sistem',
+      );
     }
 
-    // Generate inisial dari nama
     final initials = _generateInitials(trimmedName);
-    final generatedCode = 'PV-${(DateTime.now().millisecondsSinceEpoch % 9000 + 1000)}';
+    final generatedCode =
+        'PV-${(DateTime.now().millisecondsSinceEpoch % 9000 + 1000)}';
     final codeToUse = uniqueCode != null && uniqueCode.trim().isNotEmpty
         ? uniqueCode.trim().toUpperCase()
         : generatedCode;
@@ -171,6 +262,29 @@ class AuthService {
     _registeredOfficers.add(newAccount);
     _currentOfficer = newOfficer;
 
+    // Sinkronkan akun petugas baru ke Supabase (`profiles` dan `valet_officers`)
+    final client = SupabaseService.instance.client;
+    if (client != null) {
+      try {
+        await client.from('profiles').upsert({
+          'full_name': trimmedName,
+          'phone': phone.trim(),
+          'email': trimmedEmail,
+          'password': password,
+          'role': 'petugas',
+          'wallet_balance': 0,
+        }, onConflict: 'email');
+      } catch (_) {}
+
+      try {
+        await client.from('valet_officers').upsert({
+          'id': trimmedId,
+          'name': trimmedName,
+          'mall_name': location,
+        });
+      } catch (_) {}
+    }
+
     return AuthResult.success(newOfficer);
   }
 
@@ -186,7 +300,9 @@ class AuthService {
     final words = name.trim().split(RegExp(r'\s+'));
     if (words.isEmpty || words.first.isEmpty) return 'PT';
     if (words.length == 1) {
-      return words.first.substring(0, words.first.length >= 2 ? 2 : 1).toUpperCase();
+      return words.first
+          .substring(0, words.first.length >= 2 ? 2 : 1)
+          .toUpperCase();
     }
     return '${words[0][0]}${words[1][0]}'.toUpperCase();
   }

@@ -6,12 +6,14 @@ import '../widgets/parve_header.dart';
 
 class ParkingSlotScreen extends StatefulWidget {
   final Officer officer;
+  final List<ValetVehicle> vehicles;
   final VoidCallback onOpenNotifications;
   final VoidCallback onSwitchOfficer;
 
   const ParkingSlotScreen({
     super.key,
     required this.officer,
+    this.vehicles = const [],
     required this.onOpenNotifications,
     required this.onSwitchOfficer,
   });
@@ -21,12 +23,16 @@ class ParkingSlotScreen extends StatefulWidget {
 }
 
 class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
-  final List<ParkingSlot> _allSlots = ParkingSlot.generateSampleSlots();
+  String _selectedMall = 'Semua Lokasi Mall';
   String _selectedFloor = 'Semua Lantai';
-  String _selectedVehicleType = 'Semua';
   String _searchQuery = '';
 
   final TextEditingController _searchController = TextEditingController();
+
+  List<String> get _mallOptions => [
+        'Semua Lokasi Mall',
+        ...Officer.officialMalls,
+      ];
 
   @override
   void dispose() {
@@ -34,19 +40,20 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
     super.dispose();
   }
 
-  List<ParkingSlot> get _filteredSlots {
-    return _allSlots.where((slot) {
-      final matchesFloor = _selectedFloor == 'Semua Lantai' ||
-          slot.floor.contains(_selectedFloor.replaceAll('Lantai ', ''));
+  List<ParkingSlot> get _syncedSlots {
+    final source = widget.vehicles.isNotEmpty
+        ? widget.vehicles
+        : ValetVehicle.generateSampleVehicles();
+    return ParkingSlot.buildSyncedSlots(
+      source,
+      mallFilter: _selectedMall,
+    );
+  }
 
-      final matchesType = _selectedVehicleType == 'Semua' ||
-          (_selectedVehicleType == 'Mobil' &&
-              (slot.vehicleType == VehicleType.car ||
-                  slot.vehicleType == VehicleType.vip)) ||
-          (_selectedVehicleType == 'Motor' &&
-              slot.vehicleType == VehicleType.motorcycle) ||
-          (_selectedVehicleType == 'VIP' &&
-              slot.vehicleType == VehicleType.vip);
+  List<ParkingSlot> get _filteredSlots {
+    return _syncedSlots.where((slot) {
+      final matchesFloor = _selectedFloor == 'Semua Lantai' ||
+          slot.floor.contains(_selectedFloor);
 
       final matchesSearch = _searchQuery.isEmpty ||
           slot.id.toLowerCase().contains(_searchQuery.toLowerCase()) ||
@@ -59,16 +66,16 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
                   .toLowerCase()
                   .contains(_searchQuery.toLowerCase()));
 
-      return matchesFloor && matchesType && matchesSearch;
+      return matchesFloor && matchesSearch;
     }).toList();
   }
 
   int get _totalAvailable =>
-      _allSlots.where((s) => s.status == SlotStatus.available).length;
+      _syncedSlots.where((s) => s.status == SlotStatus.available).length;
   int get _totalOccupied =>
-      _allSlots.where((s) => s.status == SlotStatus.occupied).length;
+      _syncedSlots.where((s) => s.status == SlotStatus.occupied).length;
   int get _totalReserved =>
-      _allSlots.where((s) => s.status == SlotStatus.reserved).length;
+      _syncedSlots.where((s) => s.status == SlotStatus.reserved).length;
 
   void _showSlotDetail(ParkingSlot slot) {
     showModalBottomSheet(
@@ -90,7 +97,6 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Handle pill
               Center(
                 child: Container(
                   width: 40,
@@ -102,8 +108,6 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-
-              // Slot Header
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -111,12 +115,16 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
                     children: [
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 6),
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
                         decoration: BoxDecoration(
                           color: const Color(0xFF231D12),
                           borderRadius: BorderRadius.circular(8),
-                          border:
-                              Border.all(color: AppColors.goldBorder, width: 1),
+                          border: Border.all(
+                            color: AppColors.goldBorder,
+                            width: 1,
+                          ),
                         ),
                         child: Text(
                           slot.id,
@@ -140,7 +148,7 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
                             ),
                           ),
                           Text(
-                            slot.zone,
+                            '${slot.zone} · ${slot.mallName}',
                             style: const TextStyle(
                               color: AppColors.textSecondary,
                               fontSize: 12,
@@ -156,8 +164,6 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
               const SizedBox(height: 16),
               const Divider(color: AppColors.divider, height: 1),
               const SizedBox(height: 16),
-
-              // Detail Section
               if (slot.status == SlotStatus.available) ...[
                 Container(
                   width: double.infinity,
@@ -166,37 +172,27 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
                     color: AppColors.successGreenDark,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                        color: AppColors.successGreenBorder, width: 1),
+                      color: AppColors.successGreenBorder,
+                      width: 1,
+                    ),
                   ),
-                  child: const Row(
+                  child: const Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(
-                        Icons.check_circle_outline_rounded,
-                        color: AppColors.successGreen,
-                        size: 24,
+                      Text(
+                        'Slot Kosong & Siap Digunakan',
+                        style: TextStyle(
+                          color: AppColors.successGreen,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                      SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Slot Kosong & Siap Digunakan',
-                              style: TextStyle(
-                                color: AppColors.successGreen,
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            SizedBox(height: 2),
-                            Text(
-                              'Petugas dapat mengarahkan kendaraan yang baru masuk ke slot ini.',
-                              style: TextStyle(
-                                color: AppColors.successGreenMuted,
-                                fontSize: 11.5,
-                              ),
-                            ),
-                          ],
+                      SizedBox(height: 4),
+                      Text(
+                        'Petugas dapat menempatkan kendaraan yang baru tiba di lobi drop-off ke nomor slot ini.',
+                        style: TextStyle(
+                          color: AppColors.successGreenMuted,
+                          fontSize: 11.5,
                         ),
                       ),
                     ],
@@ -213,74 +209,47 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
                   ),
                   child: Column(
                     children: [
+                      if (slot.ticketNumber != null) ...[
+                        _buildInfoRow('Kode Tiket', slot.ticketNumber!),
+                        const SizedBox(height: 10),
+                      ],
                       _buildInfoRow('Plat Nomor', slot.currentPlate ?? '-'),
                       const SizedBox(height: 10),
                       _buildInfoRow(
-                          'Model Kendaraan', slot.currentVehicleModel ?? '-'),
+                        'Model Kendaraan',
+                        slot.currentVehicleModel ?? '-',
+                      ),
                       const SizedBox(height: 10),
-                      _buildInfoRow(
-                          'Nama Pengemudi', slot.driverName ?? '-'),
+                      _buildInfoRow('Nama Pelanggan', slot.driverName ?? '-'),
+                      const SizedBox(height: 10),
+                      _buildInfoRow('Lokasi Mall', slot.mallName),
                       const SizedBox(height: 10),
                       _buildInfoRow('Waktu Masuk', slot.entryTime ?? '-'),
                       const SizedBox(height: 10),
-                      _buildInfoRow('Durasi Terparkir', slot.duration ?? '-'),
+                      _buildInfoRow('Status Operasional', slot.duration ?? '-'),
                     ],
                   ),
                 ),
               ],
               const SizedBox(height: 20),
-
-              // Action Buttons
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.pop(context),
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: AppColors.border),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      child: const Text(
-                        'Tutup',
-                        style: TextStyle(color: AppColors.textSecondary),
-                      ),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  onPressed: () => Navigator.pop(context),
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: AppColors.border),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
                     ),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: () {
-                        Navigator.pop(context);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Slot ${slot.id} berhasil ditandai oleh ${widget.officer.name}.',
-                            ),
-                            backgroundColor: AppColors.surface,
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.goldPrimary,
-                        foregroundColor: Colors.black,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      child: const Text(
-                        'Pilih Slot',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
+                  child: const Text(
+                    'Tutup Detail Slot',
+                    style: TextStyle(color: AppColors.textSecondary),
                   ),
-                ],
+                ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
             ],
           ),
         );
@@ -294,123 +263,153 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
 
     return SingleChildScrollView(
       physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header (PARVE Logo, Pacific Place, Officer Card)
           ParveHeader(
             officer: widget.officer,
             unreadNotifications: 1,
             onNotificationTap: widget.onOpenNotifications,
             onSwitchOfficer: widget.onSwitchOfficer,
           ),
-          const SizedBox(height: 18),
-
-          // Title & Description
+          const SizedBox(height: 16),
           const Text(
-            'Slot Parkir',
+            'Denah & Kapasitas Slot Valet',
             style: TextStyle(
               color: AppColors.textPrimary,
-              fontSize: 22,
-              fontWeight: FontWeight.w700,
+              fontSize: 19.5,
+              fontWeight: FontWeight.w800,
               letterSpacing: -0.3,
             ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 2),
           const Text(
-            'Pemantauan ketersediaan slot kendaraan di Pacific Place secara real-time.',
+            'Kapasitas standar 15 slot valet per mall yang tersinkronisasi dengan tiket aktif Supabase.',
             style: TextStyle(
               color: AppColors.textSecondary,
-              fontSize: 12.5,
+              fontSize: 12,
               height: 1.4,
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // 1. KPI Summary Cards (Tersedia, Terisi, Terbooking)
-          Row(
-            children: [
-              Expanded(
-                child: _buildSummaryCard(
-                  title: 'Tersedia',
-                  count: '$_totalAvailable',
-                  color: AppColors.successGreen,
-                  bgColor: AppColors.successGreenDark,
-                  borderColor: AppColors.successGreenBorder,
-                  icon: Icons.check_circle_outline_rounded,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _buildSummaryCard(
-                  title: 'Terisi',
-                  count: '$_totalOccupied',
-                  color: const Color(0xFFFF5252),
-                  bgColor: const Color(0xFF281416),
-                  borderColor: const Color(0xFF4D2225),
-                  icon: Icons.directions_car_rounded,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _buildSummaryCard(
-                  title: 'Booking',
-                  count: '$_totalReserved',
-                  color: AppColors.goldPrimary,
-                  bgColor: AppColors.goldDarkBg,
-                  borderColor: AppColors.goldBorder,
-                  icon: Icons.bookmark_border_rounded,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-
-          // 2. Search Field
-          TextField(
-            controller: _searchController,
-            onChanged: (val) {
-              setState(() {
-                _searchQuery = val;
-              });
-            },
-            style: const TextStyle(color: Colors.white, fontSize: 13.5),
-            decoration: InputDecoration(
-              filled: true,
-              fillColor: AppColors.surface,
-              hintText: 'Cari no. slot (A-018), plat, atau nama...',
-              hintStyle: const TextStyle(color: AppColors.textMuted, fontSize: 13),
-              prefixIcon: const Icon(
-                Icons.search_rounded,
-                color: AppColors.textSecondary,
-                size: 20,
-              ),
-              suffixIcon: _searchQuery.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.clear, color: AppColors.textMuted, size: 18),
-                      onPressed: () {
-                        setState(() {
-                          _searchController.clear();
-                          _searchQuery = '';
-                        });
-                      },
-                    )
-                  : null,
-              contentPadding: const EdgeInsets.symmetric(vertical: 12),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: AppColors.border),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: AppColors.border),
-              ),
             ),
           ),
           const SizedBox(height: 14),
 
-          // 3. Filter Chips: Lantai
+          // Summary Cards (Zero Emojis)
+          Row(
+            children: [
+              Expanded(
+                child: _buildSummaryCard(
+                  title: 'SLOT KOSONG',
+                  count: '$_totalAvailable',
+                  color: AppColors.successGreen,
+                  bgColor: AppColors.successGreenDark,
+                  borderColor: AppColors.successGreenBorder,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildSummaryCard(
+                  title: 'SLOT TERISI',
+                  count: '$_totalOccupied',
+                  color: const Color(0xFFFF5252),
+                  bgColor: const Color(0xFF281416),
+                  borderColor: const Color(0xFF4D2225),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildSummaryCard(
+                  title: 'ANTREAN DROP',
+                  count: '$_totalReserved',
+                  color: AppColors.goldPrimary,
+                  bgColor: AppColors.goldDarkBg,
+                  borderColor: AppColors.goldBorder,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          // Mall Filter & Search Row
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                height: 42,
+                decoration: BoxDecoration(
+                  color: AppColors.card,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    value: _selectedMall,
+                    dropdownColor: AppColors.card,
+                    icon: const Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: AppColors.goldPrimary,
+                      size: 18,
+                    ),
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    items: _mallOptions.map((mall) {
+                      return DropdownMenuItem(
+                        value: mall,
+                        child: Text(
+                          mall == 'Semua Lokasi Mall' ? 'Semua Mall' : mall,
+                        ),
+                      );
+                    }).toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setState(() => _selectedMall = val);
+                      }
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: SizedBox(
+                  height: 42,
+                  child: TextField(
+                    controller: _searchController,
+                    onChanged: (val) => setState(() => _searchQuery = val),
+                    style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                    decoration: InputDecoration(
+                      filled: true,
+                      fillColor: AppColors.card,
+                      hintText: 'Cari kode slot, plat, atau pelanggan...',
+                      hintStyle: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 12,
+                      ),
+                      prefixIcon: const Icon(
+                        Icons.search_rounded,
+                        color: AppColors.goldPrimary,
+                        size: 17,
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 0),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+
+          // Floor Chips
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -424,96 +423,35 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
                 _buildFilterChip(
                   label: 'Basement 1 (B1)',
                   isSelected: _selectedFloor == 'Basement 1 (B1)',
-                  onTap: () => setState(() => _selectedFloor = 'Basement 1 (B1)'),
+                  onTap: () =>
+                      setState(() => _selectedFloor = 'Basement 1 (B1)'),
                 ),
                 const SizedBox(width: 8),
                 _buildFilterChip(
                   label: 'Basement 2 (B2)',
                   isSelected: _selectedFloor == 'Basement 2 (B2)',
-                  onTap: () => setState(() => _selectedFloor = 'Basement 2 (B2)'),
+                  onTap: () =>
+                      setState(() => _selectedFloor = 'Basement 2 (B2)'),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 14),
 
-          // 4. Filter Chips: Jenis Kendaraan
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _buildFilterChip(
-                  label: 'Semua Jenis',
-                  isSelected: _selectedVehicleType == 'Semua',
-                  onTap: () => setState(() => _selectedVehicleType = 'Semua'),
-                ),
-                const SizedBox(width: 8),
-                _buildFilterChip(
-                  label: 'Mobil',
-                  isSelected: _selectedVehicleType == 'Mobil',
-                  onTap: () => setState(() => _selectedVehicleType = 'Mobil'),
-                ),
-                const SizedBox(width: 8),
-                _buildFilterChip(
-                  label: 'Motor',
-                  isSelected: _selectedVehicleType == 'Motor',
-                  onTap: () => setState(() => _selectedVehicleType = 'Motor'),
-                ),
-                const SizedBox(width: 8),
-                _buildFilterChip(
-                  label: 'VIP',
-                  isSelected: _selectedVehicleType == 'VIP',
-                  onTap: () => setState(() => _selectedVehicleType = 'VIP'),
-                ),
-              ],
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: 10,
+              mainAxisSpacing: 10,
+              childAspectRatio: 1.45,
             ),
+            itemCount: filtered.length,
+            itemBuilder: (context, index) {
+              return _buildSlotCard(filtered[index]);
+            },
           ),
-          const SizedBox(height: 16),
-
-          // 5. Slot Grid
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Daftar Slot (${filtered.length})',
-                style: const TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const Row(
-                children: [
-                  Icon(Icons.refresh_rounded, color: AppColors.textMuted, size: 14),
-                  SizedBox(width: 4),
-                  Text(
-                    'Real-time',
-                    style: TextStyle(color: AppColors.textMuted, fontSize: 11),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-
-          if (filtered.isEmpty)
-            _buildEmptyFilteredState()
-          else
-            GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 10,
-                childAspectRatio: 1.35,
-              ),
-              itemCount: filtered.length,
-              itemBuilder: (context, index) {
-                final slot = filtered[index];
-                return _buildSlotCard(slot);
-              },
-            ),
           const SizedBox(height: 24),
         ],
       ),
@@ -526,13 +464,12 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
     required Color color,
     required Color bgColor,
     required Color borderColor,
-    required IconData icon,
   }) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: bgColor,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: borderColor, width: 1),
       ),
       child: Column(
@@ -545,11 +482,16 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
                 title,
                 style: TextStyle(
                   color: color,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.5,
                 ),
               ),
-              Icon(icon, color: color, size: 16),
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
             ],
           ),
           const SizedBox(height: 6),
@@ -557,7 +499,7 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
             count,
             style: const TextStyle(
               color: Colors.white,
-              fontSize: 20,
+              fontSize: 19,
               fontWeight: FontWeight.w800,
             ),
           ),
@@ -573,23 +515,22 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
   }) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(8),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
-          color: isSelected ? AppColors.goldDarkBg : AppColors.surface,
-          borderRadius: BorderRadius.circular(20),
+          color: isSelected ? AppColors.goldPrimary : AppColors.surface,
+          borderRadius: BorderRadius.circular(8),
           border: Border.all(
-            color: isSelected ? AppColors.goldBorder : AppColors.border,
-            width: 1,
+            color: isSelected ? AppColors.goldPrimary : AppColors.border,
           ),
         ),
         child: Text(
           label,
           style: TextStyle(
-            color: isSelected ? AppColors.goldPrimary : AppColors.textSecondary,
-            fontSize: 12,
-            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+            color: isSelected ? Colors.black : AppColors.textSecondary,
+            fontSize: 11.5,
+            fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500,
           ),
         ),
       ),
@@ -615,30 +556,29 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
       case SlotStatus.reserved:
         statusColor = AppColors.goldPrimary;
         statusBg = AppColors.goldDarkBg;
-        statusText = 'BOOKING';
+        statusText = 'ANTREAN';
         break;
     }
 
     return InkWell(
       onTap: () => _showSlotDetail(slot),
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(12),
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: AppColors.card,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: slot.id == 'A-018'
-                ? AppColors.goldBorder
+            color: slot.status == SlotStatus.occupied
+                ? const Color(0xFF4D2225)
                 : AppColors.border,
-            width: 1.2,
+            width: 1,
           ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            // Top: Slot ID & Status Pill
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -646,18 +586,20 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
                   slot.id,
                   style: const TextStyle(
                     color: Colors.white,
-                    fontSize: 16,
+                    fontSize: 15.5,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
                   decoration: BoxDecoration(
                     color: statusBg,
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(5),
                     border: Border.all(
-                      color: statusColor.withValues(alpha: 0.5),
+                      color: statusColor.withValues(alpha: 0.45),
                       width: 0.8,
                     ),
                   ),
@@ -665,35 +607,22 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
                     statusText,
                     style: TextStyle(
                       color: statusColor,
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.5,
                     ),
                   ),
                 ),
               ],
             ),
-
-            // Middle: Plate Number or Available Indicator
             if (slot.status == SlotStatus.available)
-              Row(
-                children: [
-                  Icon(
-                    slot.vehicleType == VehicleType.motorcycle
-                        ? Icons.two_wheeler_rounded
-                        : Icons.directions_car_rounded,
-                    color: AppColors.successGreen,
-                    size: 16,
-                  ),
-                  const SizedBox(width: 6),
-                  const Text(
-                    'Siap Pakai',
-                    style: TextStyle(
-                      color: AppColors.successGreenMuted,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
+              const Text(
+                'Tersedia untuk Drop-Off',
+                style: TextStyle(
+                  color: AppColors.successGreenMuted,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
               )
             else
               Column(
@@ -702,18 +631,18 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
                   Text(
                     slot.currentPlate ?? '-',
                     style: const TextStyle(
-                      color: Colors.white,
+                      color: AppColors.goldPrimary,
                       fontSize: 13,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w800,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: 1),
                   Text(
-                    slot.driverName ?? '-',
+                    '${slot.driverName ?? '-'} · ${slot.mallName}',
                     style: const TextStyle(
-                      color: AppColors.textMuted,
+                      color: AppColors.textSecondary,
                       fontSize: 10.5,
                     ),
                     maxLines: 1,
@@ -721,8 +650,6 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
                   ),
                 ],
               ),
-
-            // Bottom: Floor tag
             Text(
               '${slot.floor} · ${slot.zone}',
               style: const TextStyle(
@@ -747,17 +674,17 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
       case SlotStatus.available:
         color = AppColors.successGreen;
         bg = AppColors.successGreenDark;
-        label = 'Tersedia';
+        label = 'TERSEDIA';
         break;
       case SlotStatus.occupied:
         color = const Color(0xFFFF5252);
         bg = const Color(0xFF281416);
-        label = 'Terisi';
+        label = 'TERISI';
         break;
       case SlotStatus.reserved:
         color = AppColors.goldPrimary;
         bg = AppColors.goldDarkBg;
-        label = 'Dibooking';
+        label = 'ANTREAN';
         break;
     }
 
@@ -765,15 +692,15 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(6),
         border: Border.all(color: color.withValues(alpha: 0.6), width: 1),
       ),
       child: Text(
         label,
         style: TextStyle(
           color: color,
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w800,
         ),
       ),
     );
@@ -798,7 +725,7 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
             textAlign: TextAlign.end,
             style: const TextStyle(
               color: Colors.white,
-              fontSize: 13,
+              fontSize: 12.5,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -806,34 +733,4 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
       ],
     );
   }
-
-  Widget _buildEmptyFilteredState() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 16),
-      decoration: BoxDecoration(
-        color: AppColors.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.border, width: 1),
-      ),
-      child: const Column(
-        children: [
-          Icon(
-            Icons.search_off_rounded,
-            color: AppColors.textMuted,
-            size: 38,
-          ),
-          SizedBox(height: 10),
-          Text(
-            'Tidak ada slot parkir yang cocok',
-            style: TextStyle(
-              color: AppColors.textSecondary,
-              fontSize: 13,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
-

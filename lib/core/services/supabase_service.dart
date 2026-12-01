@@ -1,45 +1,58 @@
 import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../config/supabase_config.dart';
 import '../models/ticket_data.dart';
 
+/// Service Backend Terpusat PARVE Petugas
+/// Tersinkronisasi langsung dengan tabel `tickets`, `malls`, `profiles`, dan `valet_officers`
+/// pada project Supabase yang sama dengan Aplikasi User & Web Admin.
 class SupabaseService {
   SupabaseService._internal();
   static final SupabaseService instance = SupabaseService._internal();
 
   SupabaseClient? _client;
   bool _isConfigured = false;
+  bool _isSupabaseInitialized = false;
 
-  // Supabase Configuration properties (default from SupabaseConfig)
   String _url = SupabaseConfig.url;
   String _anonKey = SupabaseConfig.anonKey;
 
   String get url => _url;
   String get anonKey => _anonKey;
   bool get isConfigured => _isConfigured && _client != null;
+  SupabaseClient? get client => _client;
 
-  // Stream controller for real-time notifications
+  final StreamController<List<ValetVehicle>> _vehiclesController =
+      StreamController<List<ValetVehicle>>.broadcast();
   final StreamController<List<OfficerNotification>> _notificationController =
       StreamController<List<OfficerNotification>>.broadcast();
 
-  // In-memory notifications list (acts as local cache and demo fallback)
-  final List<OfficerNotification> _currentNotifications =
-      OfficerNotification.generateInitialNotifications(
-        ValetVehicle.generateSampleVehicles(),
-      );
+  final List<ValetVehicle> _currentVehicles =
+      ValetVehicle.generateSampleVehicles();
+  late final List<OfficerNotification> _currentNotifications =
+      OfficerNotification.generateInitialNotifications(_currentVehicles);
 
-  StreamSubscription? _supabaseRealtimeSub;
+  StreamSubscription? _ticketsRealtimeSub;
+  Timer? _periodicSyncTimer;
 
-  /// Inisialisasi Supabase dengan URL & Anon Key (opsional jika sudah ada)
+  List<ValetVehicle> get currentVehicles =>
+      List.unmodifiable(_currentVehicles);
+  List<OfficerNotification> get currentNotifications =>
+      List.unmodifiable(_currentNotifications);
+
+  /// Inisialisasi koneksi ke Supabase PARVE
   Future<bool> initialize({String? url, String? anonKey}) async {
-    final targetUrl = url?.trim() ?? _url.trim();
-    final targetKey = anonKey?.trim() ?? _anonKey.trim();
+    final targetUrl = (url ?? _url).trim();
+    final targetKey = (anonKey ?? _anonKey).trim();
 
-    if (targetUrl.isEmpty || targetKey.isEmpty || targetUrl.contains('YOUR_PROJECT_REF')) {
-      debugPrint('[SupabaseService] Belum ada Project URL valid. Berjalan dalam Mode Demo Realtime.');
+    if (targetUrl.isEmpty ||
+        targetKey.isEmpty ||
+        targetUrl.contains('YOUR_PROJECT_REF')) {
       _isConfigured = false;
-      _emitCurrent();
+      _emitAll();
       return false;
     }
 
@@ -47,158 +60,283 @@ class SupabaseService {
       _url = targetUrl;
       _anonKey = targetKey;
 
-      await Supabase.initialize(
-        url: _url,
-        // ignore: deprecated_member_use
-        anonKey: _anonKey,
-        debug: kDebugMode,
+      if (!_isSupabaseInitialized) {
+        try {
+          await Supabase.initialize(
+            url: _url,
+            // ignore: deprecated_member_use
+            anonKey: _anonKey,
+            debug: false,
+          );
+          _isSupabaseInitialized = true;
+          _client = Supabase.instance.client;
+        } catch (_) {
+          _client = SupabaseClient(_url, _anonKey);
+        }
+      } else {
+        _client = SupabaseClient(_url, _anonKey);
+      }
+
+      _isConfigured = true;
+      await fetchAndSyncTickets();
+      _subscribeToRealtimeTickets();
+
+      _periodicSyncTimer?.cancel();
+      _periodicSyncTimer = Timer.periodic(
+        const Duration(seconds: 6),
+        (_) => fetchAndSyncTickets(),
       );
 
-      _client = Supabase.instance.client;
-      _isConfigured = true;
-
-      debugPrint('[SupabaseService] Terkoneksi ke Supabase: $_url');
-      _subscribeToRealtimeNotifications();
       return true;
     } catch (e) {
-      debugPrint('[SupabaseService] Gagal konek Supabase: $e');
+      debugPrint('[SupabaseService] Gagal inisialisasi Supabase: $e');
       _isConfigured = false;
-      _emitCurrent();
+      _emitAll();
       return false;
     }
   }
 
-  /// Langganan (Subscribe) ke stream Realtime notifikasi Supabase
+  Stream<List<ValetVehicle>> streamVehicles() {
+    _emitAll();
+    return _vehiclesController.stream;
+  }
+
   Stream<List<OfficerNotification>> streamNotifications() {
-    // Segera pancarkan cache saat ini
-    _emitCurrent();
+    _emitAll();
     return _notificationController.stream;
   }
 
-  void _emitCurrent() {
+  void _emitAll() {
+    if (!_vehiclesController.isClosed) {
+      _vehiclesController.add(List.unmodifiable(_currentVehicles));
+    }
     if (!_notificationController.isClosed) {
       _notificationController.add(List.unmodifiable(_currentNotifications));
     }
   }
 
-  /// Berlangganan table 'officer_notifications' di Supabase
-  void _subscribeToRealtimeNotifications() {
+  /// Menarik seluruh tiket dari tabel `tickets` & profil user dari `profiles` di Supabase
+  Future<void> fetchAndSyncTickets() async {
     if (!isConfigured || _client == null) return;
 
-    _supabaseRealtimeSub?.cancel();
+    try {
+      final profilesMap = <String, Map<String, dynamic>>{};
+      try {
+        final profileRows = await _client!.from('profiles').select();
+        for (final p in profileRows) {
+          final email = (p['email'] ?? '').toString().trim().toLowerCase();
+          if (email.isNotEmpty) {
+            profilesMap[email] = Map<String, dynamic>.from(p);
+          }
+        }
+      } catch (_) {}
+
+      final ticketRows = await _client!
+          .from('tickets')
+          .select()
+          .order('created_at', ascending: false);
+
+      if (ticketRows.isNotEmpty) {
+        final mappedVehicles = <ValetVehicle>[];
+        for (final row in ticketRows) {
+          mappedVehicles.add(
+            ValetVehicle.fromSupabaseRow(
+              Map<String, dynamic>.from(row),
+              profilesByEmail: profilesMap,
+            ),
+          );
+        }
+
+        _currentVehicles
+          ..clear()
+          ..addAll(mappedVehicles);
+
+        _currentNotifications
+          ..clear()
+          ..addAll(
+            OfficerNotification.generateInitialNotifications(_currentVehicles),
+          );
+
+        _emitAll();
+      }
+    } catch (e) {
+      debugPrint('[SupabaseService] Error fetchAndSyncTickets: $e');
+    }
+  }
+
+  /// Realtime listener pada tabel `tickets` Supabase
+  void _subscribeToRealtimeTickets() {
+    if (!isConfigured || _client == null) return;
+
+    _ticketsRealtimeSub?.cancel();
+    try {
+      _ticketsRealtimeSub = _client!
+          .from('tickets')
+          .stream(primaryKey: ['ticket_code'])
+          .listen(
+            (_) {
+              fetchAndSyncTickets();
+            },
+            onError: (err) {
+              debugPrint('[SupabaseService] Realtime stream notice: $err');
+            },
+          );
+    } catch (e) {
+      debugPrint('[SupabaseService] Gagal subscribe stream tickets: $e');
+    }
+  }
+
+  /// Update status kendaraan dari Petugas ke tabel `tickets` & `malls` di Supabase
+  Future<void> updateVehicleInSupabase(
+    ValetVehicle updatedVehicle, {
+    OfficerNotification? notification,
+  }) async {
+    final idx = _currentVehicles.indexWhere(
+      (v) =>
+          v.ticketNumber == updatedVehicle.ticketNumber ||
+          v.id == updatedVehicle.id,
+    );
+    if (idx >= 0) {
+      _currentVehicles[idx] = updatedVehicle;
+    } else {
+      _currentVehicles.insert(0, updatedVehicle);
+    }
+
+    if (notification != null) {
+      _currentNotifications.insert(0, notification);
+    }
+    _emitAll();
+
+    if (!isConfigured || _client == null) return;
 
     try {
-      _supabaseRealtimeSub = _client!
-          .from('officer_notifications')
-          .stream(primaryKey: ['id'])
-          .order('created_at', ascending: false)
-          .listen(
-        (data) {
-          debugPrint('[SupabaseService] Data realtime diterima: ${data.length} baris');
-          final remoteList = data.map((row) => _mapRowToNotification(row)).toList();
+      final bool isActive =
+          updatedVehicle.status != ValetVehicleStatus.sudahDiambil;
+      final bool isPickupReq =
+          updatedVehicle.status == ValetVehicleStatus.mauDiambil ||
+              updatedVehicle.status == ValetVehicleStatus.sudahDiambil;
 
-          if (remoteList.isNotEmpty) {
-            _currentNotifications.clear();
-            _currentNotifications.addAll(remoteList);
-            _emitCurrent();
-          }
-        },
-        onError: (err) {
-          debugPrint('[SupabaseService] Error realtime stream: $err');
-        },
-      );
+      final String dbStatusText = switch (updatedVehicle.status) {
+        ValetVehicleStatus.akanDatang => 'Menunggu Parkir',
+        ValetVehicleStatus.terparkir => 'Terparkir aman',
+        ValetVehicleStatus.mauDiambil => 'Siap di lobi',
+        ValetVehicleStatus.sudahDiambil => 'Selesai',
+      };
+
+      final String dbParkingArea = updatedVehicle.slot.contains('•')
+          ? updatedVehicle.slot
+          : 'B1 • Zona Valet ${updatedVehicle.slot}';
+
+      await _client!.from('tickets').update({
+        'parking_area': dbParkingArea,
+        'status_text': dbStatusText,
+        'is_active': isActive,
+        'is_pickup_requested': isPickupReq,
+        'valet_officer_name': updatedVehicle.officerName,
+      }).eq('ticket_code', updatedVehicle.ticketNumber);
+
+      await _recalculateMallOccupiedSlots(updatedVehicle.locationName);
     } catch (e) {
-      debugPrint('[SupabaseService] Gagal pasang listener stream: $e');
+      debugPrint('[SupabaseService] Gagal update tiket ke Supabase: $e');
     }
   }
 
-  /// Helper untuk mapping data baris Supabase ke model OfficerNotification
-  OfficerNotification _mapRowToNotification(Map<String, dynamic> row) {
-    return OfficerNotification(
-      id: row['id']?.toString() ?? 'notif-${DateTime.now().millisecondsSinceEpoch}',
-      title: row['title']?.toString() ?? 'Persetujuan Keluar',
-      subtitle: row['subtitle']?.toString() ?? 'Admin menyetujui keluar.',
-      time: row['time']?.toString() ?? 'Baru saja',
-      authorInfo: row['author_info']?.toString() ?? 'Admin Operasional',
-      ticket: VehicleTicket(
-        plateNumber: row['plate_number']?.toString() ?? 'B 2024 FAK',
-        driverName: row['driver_name']?.toString() ?? 'Pengemudi',
-        ticketNumber: row['ticket_number']?.toString() ?? 'PV-081026-0246',
-        approvedBy: row['approved_by']?.toString() ?? 'Admin Dimas Pratama',
-        approvalTime: row['approval_time']?.toString() ?? '14.30 WIB',
-        isApproved: row['is_approved'] == true,
-      ),
-    );
+  /// Menambahkan tiket kedatangan kendaraan baru (Walk-in / Drop-off Lobi) ke Supabase
+  Future<void> insertWalkInVehicleToSupabase(
+    ValetVehicle newVehicle, {
+    OfficerNotification? notification,
+  }) async {
+    _currentVehicles.insert(0, newVehicle);
+    if (notification != null) {
+      _currentNotifications.insert(0, notification);
+    }
+    _emitAll();
+
+    if (!isConfigured || _client == null) return;
+
+    try {
+      await _client!.from('tickets').upsert({
+        'ticket_code': newVehicle.ticketNumber,
+        'user_email': newVehicle.userEmail.isNotEmpty
+            ? newVehicle.userEmail
+            : '${newVehicle.driverName.toLowerCase().replaceAll(' ', '.')}@parve.id',
+        'location_name': newVehicle.locationName,
+        'pickup_lobby': newVehicle.pickupLobby,
+        'vehicle_name': newVehicle.vehicleModel.split('·').first.trim(),
+        'plate_number': newVehicle.plateNumber,
+        'vehicle_specs': '${newVehicle.color} • 2025',
+        'vehicle_size': 'large',
+        'entry_time': newVehicle.entryTime,
+        'parking_area': newVehicle.slot == 'Menunggu Slot'
+            ? 'Menunggu Penempatan Slot'
+            : 'B1 • Zona Valet ${newVehicle.slot}',
+        'valet_fee': newVehicle.valetFee,
+        'hourly_rate': newVehicle.hourlyRate,
+        'status_text': newVehicle.status == ValetVehicleStatus.akanDatang
+            ? 'Menunggu Parkir'
+            : 'Terparkir aman',
+        'is_active': true,
+        'is_pickup_requested': false,
+        'valet_officer_name': newVehicle.officerName,
+        'payment_status': newVehicle.paymentStatus,
+        'parking_started_at': DateTime.now().toIso8601String(),
+      }, onConflict: 'ticket_code');
+
+      await _recalculateMallOccupiedSlots(newVehicle.locationName);
+    } catch (e) {
+      debugPrint('[SupabaseService] Gagal insert tiket baru ke Supabase: $e');
+    }
   }
 
-  /// Mengirim notifikasi baru (disimpan ke Supabase jika terhubung & dipancarkan realtime)
+  /// Hitung ulang jumlah slot terisi di mall terkait dan sinkronkan ke tabel `malls`
+  Future<void> _recalculateMallOccupiedSlots(String mallName) async {
+    if (!isConfigured || _client == null) return;
+    try {
+      final activeCount = _currentVehicles
+          .where(
+            (v) =>
+                v.locationName.toLowerCase() == mallName.toLowerCase() &&
+                v.status != ValetVehicleStatus.sudahDiambil,
+          )
+          .length
+          .clamp(0, 15);
+
+      await _client!
+          .from('malls')
+          .update({'occupied_slots': activeCount})
+          .eq('name', mallName);
+    } catch (_) {}
+  }
+
   Future<void> sendNotification(OfficerNotification notification) async {
-    // 1. Simpan di cache lokal dan update stream langsung
     _currentNotifications.insert(0, notification);
-    _emitCurrent();
-
-    // 2. Simpan ke Supabase jika terhubung
-    if (isConfigured && _client != null) {
-      try {
-        await _client!.from('officer_notifications').insert({
-          'id': notification.id,
-          'title': notification.title,
-          'subtitle': notification.subtitle,
-          'time': notification.time,
-          'author_info': notification.authorInfo,
-          'ticket_number': notification.ticket.ticketNumber,
-          'plate_number': notification.ticket.plateNumber,
-          'driver_name': notification.ticket.driverName,
-          'approved_by': notification.ticket.approvedBy,
-          'approval_time': notification.ticket.approvalTime,
-          'is_approved': notification.ticket.isApproved,
-          'created_at': DateTime.now().toIso8601String(),
-        });
-        debugPrint('[SupabaseService] Notifikasi berhasil disimpan ke Supabase.');
-      } catch (e) {
-        debugPrint('[SupabaseService] Gagal insert ke Supabase: $e');
-      }
-    }
+    _emitAll();
   }
 
-  /// Skrip SQL DDL untuk membuat tabel Supabase
   static const String sqlSchema = '''
 -- ============================================================
--- SQL Schema untuk Supabase Realtime PARVE (Jalankan di Supabase SQL Editor)
+-- Skema Database Terpadu PARVE (User, Petugas, dan Web Admin)
+-- Project: https://wwjwytezxckcfcooyxlk.supabase.co
 -- ============================================================
 
-CREATE TABLE IF NOT EXISTS public.officer_notifications (
+ALTER TABLE public.tickets 
+ADD COLUMN IF NOT EXISTS is_pickup_requested BOOLEAN DEFAULT false,
+ADD COLUMN IF NOT EXISTS valet_officer_name TEXT DEFAULT 'Andi Saputra',
+ADD COLUMN IF NOT EXISTS payment_status TEXT DEFAULT 'Lunas';
+
+CREATE TABLE IF NOT EXISTS public.valet_officers (
   id TEXT PRIMARY KEY,
-  title TEXT NOT NULL,
-  subtitle TEXT NOT NULL,
-  time TEXT NOT NULL,
-  author_info TEXT,
-  ticket_number TEXT,
-  plate_number TEXT,
-  driver_name TEXT,
-  approved_by TEXT,
-  approval_time TEXT,
-  is_approved BOOLEAN DEFAULT TRUE,
+  name TEXT NOT NULL,
+  mall_name TEXT NOT NULL,
+  shift TEXT DEFAULT 'Shift 08.00–16.00',
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
-
--- Aktifkan Realtime Replication untuk tabel
-ALTER PUBLICATION supabase_realtime ADD TABLE public.officer_notifications;
-
--- Aktifkan Row Level Security (RLS) & Policy akses publik/petugas
-ALTER TABLE public.officer_notifications ENABLE ROW LEVEL SECURITY;
-
-CREATE POLICY "Akses baca notifikasi petugas" 
-ON public.officer_notifications FOR SELECT 
-USING (true);
-
-CREATE POLICY "Akses tulis notifikasi petugas" 
-ON public.officer_notifications FOR INSERT 
-WITH CHECK (true);
 ''';
 
   void dispose() {
-    _supabaseRealtimeSub?.cancel();
+    _ticketsRealtimeSub?.cancel();
+    _periodicSyncTimer?.cancel();
+    _vehiclesController.close();
     _notificationController.close();
   }
 }

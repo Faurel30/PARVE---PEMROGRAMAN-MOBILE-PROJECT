@@ -1,21 +1,12 @@
-/// Konfigurasi Supabase untuk Aplikasi PARVE Petugas
+/// Konfigurasi Supabase Terpusat untuk Aplikasi PARVE Petugas
+/// Terhubung ke Project Supabase yang sama dengan Aplikasi User & Web Admin
 class SupabaseConfig {
-  // ─────────────────────────────────────────────────────────────────────────
-  // LANGKAH SETUP:
-  // 1. Buka https://supabase.com/dashboard → pilih project kamu
-  // 2. Klik 'Project Settings' (ikon gerigi) → 'Data API'
-  // 3. Salin 'Project URL' → tempel di bawah (ganti PLACEHOLDER_URL)
-  //    Contoh: https://abcdefghijklm.supabase.co
-  // 4. Salin 'anon public' key → tempel di anonKey (ganti PLACEHOLDER_ANON_KEY)
-  // ─────────────────────────────────────────────────────────────────────────
+  SupabaseConfig._();
 
-  /// URL Project Supabase (format: https://xxxx.supabase.co)
-  static const String url = 'https://dugkslqswkdxqunfytgi.supabase.co';
+  /// URL Project Supabase Utama PARVE (Sinkron dengan User & Admin)
+  static const String url = 'https://wwjwytezxckcfcooyxlk.supabase.co';
 
-  /// Anon/Public Key (aman untuk client Flutter)
-  static const String anonKey = 'sb_publishable_T-D7AmpUmC5RykPHnTe6dA_onso8PO6';
-
-  /// Catatan Keamanan:
-  /// Secret Key adalah kunci admin penuh. JANGAN ditaruh di aplikasi Flutter.
-  /// Simpan Secret Key hanya di backend server atau Supabase Edge Functions.
+  /// Publishable / Anon Public Key untuk Client Flutter
+  static const String anonKey =
+      'sb_publishable_-h9HD0lAD-kvUdSAs_NFaA_7ZX82dVu';
 }

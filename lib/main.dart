@@ -15,7 +15,7 @@ void main() async {
     ),
   );
 
-  // Inisialisasi Supabase saat app dibuka (jika URL sudah diisi)
+  // Inisialisasi Supabase saat app dibuka
   await SupabaseService.instance.initialize();
 
   runApp(const ParvePetugasApp());
@@ -34,7 +34,7 @@ class ParvePetugasApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Parvee - Petugas Parkir',
+      title: 'PARVE - Petugas Valet',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,
@@ -44,7 +44,8 @@ class ParvePetugasApp extends StatelessWidget {
           primary: AppColors.goldPrimary,
           surface: AppColors.surface,
         ),
-        fontFamily: 'sans-serif',
+        fontFamily: 'Plus Jakarta Sans',
+        fontFamilyFallback: const ['Gibson', 'sans-serif'],
         useMaterial3: true,
       ),
       home: home ?? const WelcomeScreen(),

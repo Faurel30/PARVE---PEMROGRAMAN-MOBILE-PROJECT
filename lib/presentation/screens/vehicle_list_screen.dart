@@ -6,10 +6,13 @@ import '../widgets/parve_header.dart';
 class VehicleListScreen extends StatefulWidget {
   final Officer officer;
   final List<ValetVehicle> vehicles;
-  final Function(ValetVehicle newVehicle, OfficerNotification newNotif)? onAddNewVehicle;
-  final Function(ValetVehicle updatedVehicle, OfficerNotification? newNotif)? onUpdateVehicle;
+  final Function(ValetVehicle newVehicle, OfficerNotification newNotif)?
+      onAddNewVehicle;
+  final Function(ValetVehicle updatedVehicle, OfficerNotification? newNotif)?
+      onUpdateVehicle;
   final VoidCallback onOpenNotifications;
   final VoidCallback onSwitchOfficer;
+  final Future<void> Function()? onRefreshSupabase;
 
   const VehicleListScreen({
     super.key,
@@ -19,6 +22,7 @@ class VehicleListScreen extends StatefulWidget {
     this.onUpdateVehicle,
     required this.onOpenNotifications,
     required this.onSwitchOfficer,
+    this.onRefreshSupabase,
   });
 
   @override
@@ -27,7 +31,9 @@ class VehicleListScreen extends StatefulWidget {
 
 class _VehicleListScreenState extends State<VehicleListScreen> {
   String _selectedFilter = 'Semua';
+  String _selectedMall = 'Semua Lokasi Mall';
   String _searchQuery = '';
+  bool _isRefreshing = false;
   final TextEditingController _searchController = TextEditingController();
 
   final List<String> _filters = [
@@ -38,14 +44,30 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
     'Sudah Keluar',
   ];
 
+  List<String> get _mallOptions => [
+        'Semua Lokasi Mall',
+        ...Officer.officialMalls,
+      ];
+
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
   }
 
+  List<ValetVehicle> get _mallScopedVehicles {
+    if (_selectedMall == 'Semua Lokasi Mall') {
+      return widget.vehicles;
+    }
+    return widget.vehicles
+        .where(
+          (v) => v.locationName.toLowerCase() == _selectedMall.toLowerCase(),
+        )
+        .toList();
+  }
+
   List<ValetVehicle> get _filteredVehicles {
-    return widget.vehicles.where((v) {
+    return _mallScopedVehicles.where((v) {
       final matchesFilter = switch (_selectedFilter) {
         'Mau Diparkir' => v.status == ValetVehicleStatus.akanDatang,
         'Terparkir' => v.status == ValetVehicleStatus.terparkir,
@@ -60,24 +82,55 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
           v.driverName.toLowerCase().contains(q) ||
           v.vehicleModel.toLowerCase().contains(q) ||
           v.slot.toLowerCase().contains(q) ||
-          v.ticketNumber.toLowerCase().contains(q);
+          v.ticketNumber.toLowerCase().contains(q) ||
+          v.locationName.toLowerCase().contains(q);
 
       return matchesFilter && matchesSearch;
     }).toList();
   }
 
-  int get _countAkanDatang =>
-      widget.vehicles.where((v) => v.status == ValetVehicleStatus.akanDatang).length;
-  int get _countTerparkir =>
-      widget.vehicles.where((v) => v.status == ValetVehicleStatus.terparkir).length;
-  int get _countMauDiambil =>
-      widget.vehicles.where((v) => v.status == ValetVehicleStatus.mauDiambil).length;
-  int get _countSudahDiambil =>
-      widget.vehicles.where((v) => v.status == ValetVehicleStatus.sudahDiambil).length;
+  int get _countAkanDatang => _mallScopedVehicles
+      .where((v) => v.status == ValetVehicleStatus.akanDatang)
+      .length;
+  int get _countTerparkir => _mallScopedVehicles
+      .where((v) => v.status == ValetVehicleStatus.terparkir)
+      .length;
+  int get _countMauDiambil => _mallScopedVehicles
+      .where((v) => v.status == ValetVehicleStatus.mauDiambil)
+      .length;
+  int get _countSudahDiambil => _mallScopedVehicles
+      .where((v) => v.status == ValetVehicleStatus.sudahDiambil)
+      .length;
 
-  void _showAssignSlotDialog(ValetVehicle vehicle) {
-    String selectedSlot = 'A-012';
-    final slots = ['A-012', 'A-015', 'B-008', 'B-014', 'C-005 (EV)'];
+  Future<void> _handleManualRefresh() async {
+    if (_isRefreshing) return;
+    setState(() => _isRefreshing = true);
+    await widget.onRefreshSupabase?.call();
+    if (mounted) {
+      setState(() => _isRefreshing = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Data antrean kendaraan berhasil disinkronkan dari Supabase.',
+            style: TextStyle(color: Colors.white, fontSize: 12.5),
+          ),
+          backgroundColor: Color(0xFF14241B),
+          duration: Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  void _showAddWalkInDialog() {
+    final plateCtrl = TextEditingController();
+    final driverCtrl = TextEditingController();
+    final modelCtrl = TextEditingController();
+    final colorCtrl = TextEditingController(text: 'Putih');
+    String selectedMall = widget.officer.location;
+    if (!Officer.officialMalls.contains(selectedMall)) {
+      selectedMall = Officer.officialMalls.first;
+    }
 
     showDialog(
       context: context,
@@ -86,45 +139,278 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
           return AlertDialog(
             backgroundColor: AppColors.surface,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(18),
               side: const BorderSide(color: AppColors.goldBorder),
             ),
-            title: Row(
-              children: [
-                const Icon(Icons.local_parking_rounded, color: AppColors.goldPrimary),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Parkirkan ${vehicle.plateNumber}',
-                    style: const TextStyle(
-                      color: AppColors.textPrimary,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
+            title: const Text(
+              'Input Kedatangan Drop-Off Baru',
+              style: TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 16.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildDialogTextField(
+                    label: 'Nomor Plat Kendaraan',
+                    hint: 'contoh: B 2849 KJD',
+                    controller: plateCtrl,
+                    caps: true,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildDialogTextField(
+                    label: 'Nama Pelanggan / Pengemudi',
+                    hint: 'contoh: Hendra Wijaya',
+                    controller: driverCtrl,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildDialogTextField(
+                    label: 'Merek & Tipe Mobil',
+                    hint: 'contoh: Toyota Fortuner',
+                    controller: modelCtrl,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildDialogTextField(
+                    label: 'Warna Kendaraan',
+                    hint: 'contoh: Hitam Metalik',
+                    controller: colorCtrl,
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Lokasi Mall Drop-Off',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(
+                      color: AppColors.card,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: selectedMall,
+                        isExpanded: true,
+                        dropdownColor: AppColors.card,
+                        items: Officer.officialMalls
+                            .map(
+                              (m) => DropdownMenuItem(
+                                value: m,
+                                child: Text(
+                                  m,
+                                  style: const TextStyle(
+                                    color: AppColors.textPrimary,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (val) {
+                          if (val != null) {
+                            setDialogState(() => selectedMall = val);
+                          }
+                        },
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text(
+                  'Batal',
+                  style: TextStyle(color: AppColors.textSecondary),
                 ),
-              ],
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.goldPrimary,
+                  foregroundColor: Colors.black,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                onPressed: () {
+                  final plate = plateCtrl.text.trim().toUpperCase();
+                  final driver = driverCtrl.text.trim();
+                  final model = modelCtrl.text.trim();
+                  final color = colorCtrl.text.trim();
+                  if (plate.isEmpty || driver.isEmpty || model.isEmpty) {
+                    return;
+                  }
+
+                  final now = DateTime.now();
+                  final rand = (now.millisecondsSinceEpoch % 9000 + 1000);
+                  final code =
+                      'PV-${now.day.toString().padLeft(2, '0')}${now.month.toString().padLeft(2, '0')}${now.year.toString().substring(2)}-$rand';
+                  final timeStr =
+                      '${now.hour.toString().padLeft(2, '0')}.${now.minute.toString().padLeft(2, '0')} WIB';
+
+                  final newVehicle = ValetVehicle(
+                    id: code,
+                    ticketNumber: code,
+                    plateNumber: plate,
+                    driverName: driver,
+                    vehicleModel: '$model · $color',
+                    color: color,
+                    slot: 'Menunggu Slot',
+                    status: ValetVehicleStatus.akanDatang,
+                    entryTime: 'Hari ini · $timeStr',
+                    paymentStatus: 'Valet Lunas',
+                    locationName: selectedMall,
+                    pickupLobby: 'Lobi Utama Valet',
+                    officerName: widget.officer.name,
+                    note:
+                        'Diterima di lobi drop-off oleh ${widget.officer.name}. Menunggu penempatan slot.',
+                  );
+
+                  final notif = OfficerNotification.fromVehicleStatus(
+                    vehicle: newVehicle,
+                    status: ValetVehicleStatus.akanDatang,
+                  );
+
+                  Navigator.pop(ctx);
+                  widget.onAddNewVehicle?.call(newVehicle, notif);
+                },
+                child: const Text(
+                  'Simpan ke Antrean',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildDialogTextField({
+    required String label,
+    required String hint,
+    required TextEditingController controller,
+    bool caps = false,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            color: AppColors.textSecondary,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 5),
+        TextField(
+          controller: controller,
+          textCapitalization:
+              caps ? TextCapitalization.characters : TextCapitalization.words,
+          style: const TextStyle(color: AppColors.textPrimary, fontSize: 13.5),
+          decoration: InputDecoration(
+            hintText: hint,
+            hintStyle: const TextStyle(
+              color: AppColors.textSubtle,
+              fontSize: 12.5,
+            ),
+            filled: true,
+            fillColor: AppColors.card,
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 11,
+            ),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: AppColors.border),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: AppColors.border),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _showAssignSlotDialog(ValetVehicle vehicle) {
+    String selectedSlot = 'A-01';
+    final slots = [
+      'A-01',
+      'A-02',
+      'A-03',
+      'A-04',
+      'A-12',
+      'A-15',
+      'A-18',
+      'B-01',
+      'B-04',
+      'B-08',
+      'B-14',
+      'C-02',
+      'C-05',
+      'C-08',
+      'V-11',
+    ];
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            backgroundColor: AppColors.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: const BorderSide(color: AppColors.goldBorder),
+            ),
+            title: Text(
+              'Penempatan Slot: ${vehicle.plateNumber}',
+              style: const TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 16.5,
+                fontWeight: FontWeight.w700,
+              ),
             ),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Pengemudi: ${vehicle.driverName}\nModel: ${vehicle.vehicleModel}',
-                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                  'Tiket: ${vehicle.ticketNumber}\nPelanggan: ${vehicle.driverName}\nLokasi: ${vehicle.locationName}',
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12.5,
+                    height: 1.45,
+                  ),
                 ),
                 const SizedBox(height: 16),
                 const Text(
-                  'Pilih Slot Parkir Tersedia:',
+                  'Pilih Nomor Slot Parkir Basement:',
                   style: TextStyle(
                     color: AppColors.textPrimary,
-                    fontSize: 13.5,
+                    fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
                 const SizedBox(height: 8),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: AppColors.card,
                     borderRadius: BorderRadius.circular(12),
@@ -139,10 +425,11 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                         return DropdownMenuItem(
                           value: s,
                           child: Text(
-                            'Slot $s',
+                            'B1 • Zona Valet $s',
                             style: const TextStyle(
                               color: AppColors.textPrimary,
                               fontWeight: FontWeight.w600,
+                              fontSize: 13.5,
                             ),
                           ),
                         );
@@ -160,44 +447,189 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
-                child: const Text('Batal', style: TextStyle(color: AppColors.textSecondary)),
+                child: const Text(
+                  'Batal',
+                  style: TextStyle(color: AppColors.textSecondary),
+                ),
               ),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.goldPrimary,
                   foregroundColor: Colors.black,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
                 onPressed: () {
                   Navigator.pop(ctx);
                   final updated = vehicle.copyWith(
                     slot: selectedSlot,
                     status: ValetVehicleStatus.terparkir,
-                    note: 'Mobil berhasil diparkirkan di Slot $selectedSlot oleh ${widget.officer.name}.',
+                    statusText: 'Terparkir aman',
+                    officerName: widget.officer.name,
+                    keyLocker: 'Loker $selectedSlot',
+                    note:
+                        'Terparkir aman di Slot $selectedSlot (${vehicle.locationName}) oleh Petugas ${widget.officer.name}.',
                   );
                   final notif = OfficerNotification.fromVehicleStatus(
                     vehicle: updated,
                     status: ValetVehicleStatus.terparkir,
                   );
                   widget.onUpdateVehicle?.call(updated, notif);
-
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        '🅿️ ${vehicle.plateNumber} berhasil diparkirkan di Slot $selectedSlot',
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-                      ),
-                      backgroundColor: const Color(0xFF14241B),
-                      behavior: SnackBarBehavior.floating,
-                    ),
-                  );
                 },
-                child: const Text('Simpan & Terparkir', style: TextStyle(fontWeight: FontWeight.w700)),
+                child: const Text(
+                  'Simpan & Terparkir',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
               ),
             ],
           );
         },
       ),
+    );
+  }
+
+  /// Dialog Konfirmasi Serah Terima Mobil ke Pelanggan (Tanpa Scan Barcode)
+  void _showHandoverConfirmationDialog(ValetVehicle vehicle) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: AppColors.goldBorder),
+        ),
+        title: const Text(
+          'Verifikasi Pengantaran & Serah Terima',
+          style: TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: 16.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.card,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    vehicle.plateNumber,
+                    style: const TextStyle(
+                      color: AppColors.goldPrimary,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${vehicle.vehicleModel} · ${vehicle.driverName}',
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Divider(color: AppColors.divider, height: 1),
+                  const SizedBox(height: 8),
+                  _buildMiniMeta('Kode Tiket User', vehicle.ticketNumber),
+                  const SizedBox(height: 4),
+                  _buildMiniMeta('Titik Lobi Jemput', vehicle.pickupLobby),
+                  const SizedBox(height: 4),
+                  _buildMiniMeta('Lokasi Mall', vehicle.locationName),
+                  const SizedBox(height: 4),
+                  _buildMiniMeta('Status Tagihan', vehicle.paymentStatus),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Cocokkan kode tiket di layar aplikasi pelanggan dengan data di atas, lalu serahkan kunci kendaraan secara langsung tanpa perlu scan barcode.',
+              style: TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 12,
+                height: 1.4,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text(
+              'Batal',
+              style: TextStyle(color: AppColors.textSecondary),
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.successGreen,
+              foregroundColor: Colors.black,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            onPressed: () {
+              Navigator.pop(ctx);
+              final now = DateTime.now();
+              final timeStr =
+                  '${now.hour.toString().padLeft(2, '0')}.${now.minute.toString().padLeft(2, '0')} WIB';
+              final updated = vehicle.copyWith(
+                status: ValetVehicleStatus.sudahDiambil,
+                statusText: 'Selesai',
+                exitTime: timeStr,
+                officerName: widget.officer.name,
+                keyLocker: 'Kunci Diserahkan',
+                note:
+                    'Mobil telah diantar ke ${vehicle.pickupLobby} dan kunci diserahkan oleh ${widget.officer.name}.',
+              );
+              final notif = OfficerNotification.fromVehicleStatus(
+                vehicle: updated,
+                status: ValetVehicleStatus.sudahDiambil,
+              );
+              widget.onUpdateVehicle?.call(updated, notif);
+            },
+            child: const Text(
+              'Konfirmasi Mobil Diserahkan',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMiniMeta(String label, String value) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(color: AppColors.textMuted, fontSize: 11.5),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -231,12 +663,13 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                     ),
                   ),
                   const SizedBox(height: 16),
-
-                  // Header Detail
                   Row(
                     children: [
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
                         decoration: BoxDecoration(
                           color: AppColors.card,
                           borderRadius: BorderRadius.circular(8),
@@ -270,6 +703,7 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                               style: const TextStyle(
                                 color: AppColors.textSecondary,
                                 fontSize: 12,
+                                fontFamily: 'monospace',
                               ),
                             ),
                           ],
@@ -279,288 +713,143 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                     ],
                   ),
                   const SizedBox(height: 14),
-
-                  // Foto Kendaraan & Tag Cek Fisik Valet
-                  Container(
-                    width: double.infinity,
-                    height: 160,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF13151B),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: AppColors.border, width: 1),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.4),
-                          blurRadius: 10,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(15),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          Image.network(
-                            vehicle.imageUrl,
-                            fit: BoxFit.cover,
-                            errorBuilder: (ctx, err, stack) {
-                              return Container(
-                                color: const Color(0xFF1A1D24),
-                                child: Center(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(
-                                        Icons.directions_car_rounded,
-                                        size: 48,
-                                        color: AppColors.goldPrimary,
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        vehicle.vehicleModel,
-                                        style: const TextStyle(
-                                          color: AppColors.textSecondary,
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
-                            loadingBuilder: (ctx, child, progress) {
-                              if (progress == null) return child;
-                              return Container(
-                                color: const Color(0xFF1A1D24),
-                                child: const Center(
-                                  child: SizedBox(
-                                    width: 24,
-                                    height: 24,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: AppColors.goldPrimary,
-                                    ),
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                          // Dark gradient overlay for bottom tags readability
-                          Positioned.fill(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Colors.transparent,
-                                    Colors.black.withValues(alpha: 0.75),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                          // Top Tag: Foto Mobil Fisik Valet
-                          Positioned(
-                            top: 10,
-                            left: 10,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.75),
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: AppColors.goldBorder.withValues(alpha: 0.6)),
-                              ),
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.camera_alt_rounded, size: 12, color: AppColors.goldPrimary),
-                                  SizedBox(width: 4),
-                                  Text(
-                                    'Foto Fisik Valet',
-                                    style: TextStyle(
-                                      color: AppColors.goldPrimary,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          // Bottom Tag: Keterangan Transmisi & Cek Bodi
-                          Positioned(
-                            bottom: 10,
-                            left: 10,
-                            right: 10,
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: Colors.black.withValues(alpha: 0.85),
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Text(
-                                      '${vehicle.transmission} · ${vehicle.fuelType}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF14241B),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(color: AppColors.successGreen.withValues(alpha: 0.5)),
-                                  ),
-                                  child: Text(
-                                    vehicle.bodyCondition,
-                                    style: const TextStyle(
-                                      color: AppColors.successGreen,
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
                   const Divider(color: AppColors.divider),
                   const SizedBox(height: 10),
-
-                  // Detail Fields & Keterangan Lengkap
-                  _buildDetailRow(Icons.person_rounded, 'Pengemudi / Pemilik', vehicle.driverName),
-                  _buildDetailRow(Icons.phone_rounded, 'Nomor Kontak', vehicle.phoneNumber),
-                  _buildDetailRow(Icons.palette_rounded, 'Warna Kendaraan', vehicle.color),
-                  _buildDetailRow(Icons.local_parking_rounded, 'Lokasi Slot', vehicle.slot),
-                  _buildDetailRow(Icons.vpn_key_rounded, 'Posisi Kunci Valet', vehicle.keyLocker),
-                  _buildDetailRow(Icons.speed_rounded, 'Transmisi / Mesin', '${vehicle.transmission} · ${vehicle.fuelType}'),
-                  _buildDetailRow(Icons.verified_rounded, 'Kondisi Cek Fisik', vehicle.bodyCondition),
-                  _buildDetailRow(Icons.access_time_rounded, 'Waktu Masuk', vehicle.entryTime),
+                  _buildDetailRow('Nomor Tiket Digital', vehicle.ticketNumber),
+                  _buildDetailRow('Pelanggan / Pemilik', vehicle.driverName),
+                  _buildDetailRow('Nomor Kontak', vehicle.phoneNumber),
+                  _buildDetailRow('Lokasi Gedung Mall', vehicle.locationName),
+                  _buildDetailRow('Titik Lobi Valet', vehicle.pickupLobby),
+                  _buildDetailRow('Slot Parkir', vehicle.slot),
+                  _buildDetailRow('Posisi Loker Kunci', vehicle.keyLocker),
+                  _buildDetailRow('Warna Kendaraan', vehicle.color),
+                  _buildDetailRow('Kondisi Cek Fisik', vehicle.bodyCondition),
+                  _buildDetailRow('Waktu Masuk', vehicle.entryTime),
                   if (vehicle.exitTime != null)
-                    _buildDetailRow(Icons.logout_rounded, 'Waktu Pengambilan', vehicle.exitTime!),
-                  _buildDetailRow(Icons.payments_rounded, 'Status Pembayaran', vehicle.paymentStatus),
-                  _buildDetailRow(Icons.badge_rounded, 'Petugas Bertanggung Jawab', vehicle.officerName),
+                    _buildDetailRow('Waktu Selesai', vehicle.exitTime!),
+                  _buildDetailRow('Status Pembayaran', vehicle.paymentStatus),
+                  _buildDetailRow(
+                    'Petugas Penanggung Jawab',
+                    vehicle.officerName,
+                  ),
                   if (vehicle.note.isNotEmpty)
-                    _buildDetailRow(Icons.notes_rounded, 'Catatan Valet', vehicle.note),
-
+                    _buildDetailRow('Catatan Operasional', vehicle.note),
                   const SizedBox(height: 20),
-
-                  // Action Buttons
-                Row(
-                  children: [
-                    if (vehicle.status == ValetVehicleStatus.akanDatang) ...[
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.goldPrimary,
-                            foregroundColor: Colors.black,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
+                  Row(
+                    children: [
+                      if (vehicle.status == ValetVehicleStatus.akanDatang) ...[
+                        Expanded(
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.goldPrimary,
+                              foregroundColor: Colors.black,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                            ),
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              _showAssignSlotDialog(vehicle);
+                            },
+                            child: const Text(
+                              'Tetapkan Slot Parkir',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
                           ),
-                          icon: const Icon(Icons.local_parking_rounded, size: 18),
-                          label: const Text('Parkirkan ke Slot', style: TextStyle(fontWeight: FontWeight.w700)),
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            _showAssignSlotDialog(vehicle);
-                          },
                         ),
-                      ),
-                    ] else if (vehicle.status == ValetVehicleStatus.terparkir) ...[
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF38BDF8),
-                            foregroundColor: Colors.black,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
+                      ] else if (vehicle.status ==
+                          ValetVehicleStatus.terparkir) ...[
+                        Expanded(
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF38BDF8),
+                              foregroundColor: Colors.black,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                            ),
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              final updated = vehicle.copyWith(
+                                status: ValetVehicleStatus.mauDiambil,
+                                statusText: 'Siap di lobi',
+                                officerName: widget.officer.name,
+                                note:
+                                    'Mobil sedang diantar petugas ke ${vehicle.pickupLobby}.',
+                              );
+                              final notif =
+                                  OfficerNotification.fromVehicleStatus(
+                                vehicle: updated,
+                                status: ValetVehicleStatus.mauDiambil,
+                              );
+                              widget.onUpdateVehicle?.call(updated, notif);
+                            },
+                            child: const Text(
+                              'Antar Mobil ke Lobi Jemput',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
                           ),
-                          icon: const Icon(Icons.key_rounded, size: 18),
-                          label: const Text('Siapkan untuk Diambil', style: TextStyle(fontWeight: FontWeight.w700)),
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            final updated = vehicle.copyWith(
-                              status: ValetVehicleStatus.mauDiambil,
-                              note: 'Customer meminta mobil disiapkan di Lobi Pick-up.',
-                            );
-                                                        final notif = OfficerNotification.fromVehicleStatus(vehicle: updated, status: ValetVehicleStatus.mauDiambil);
-                            widget.onUpdateVehicle?.call(updated, notif);
-                          },
                         ),
-                      ),
-                    ] else if (vehicle.status == ValetVehicleStatus.mauDiambil) ...[
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.successGreen,
-                            foregroundColor: Colors.black,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
+                      ] else if (vehicle.status ==
+                          ValetVehicleStatus.mauDiambil) ...[
+                        Expanded(
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.successGreen,
+                              foregroundColor: Colors.black,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                            ),
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              _showHandoverConfirmationDialog(vehicle);
+                            },
+                            child: const Text(
+                              'Konfirmasi Serah Terima Kunci',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
                           ),
-                          icon: const Icon(Icons.check_circle_rounded, size: 18),
-                          label: const Text('Konfirmasi Selesai Diambil', style: TextStyle(fontWeight: FontWeight.w700)),
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            final updated = vehicle.copyWith(
-                              status: ValetVehicleStatus.sudahDiambil,
-                              exitTime: '${DateTime.now().hour}.${DateTime.now().minute} WIB',
-                              note: 'Selesai serah terima kunci dan mobil keluar area valet.',
-                            );
-                                                        final notif2 = OfficerNotification.fromVehicleStatus(vehicle: updated, status: ValetVehicleStatus.sudahDiambil);
-                            widget.onUpdateVehicle?.call(updated, notif2);
-                          },
                         ),
+                      ],
+                      const SizedBox(width: 10),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.card,
+                          foregroundColor: AppColors.textPrimary,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            side: const BorderSide(color: AppColors.border),
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 13,
+                            horizontal: 18,
+                          ),
+                        ),
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Tutup'),
                       ),
                     ],
-                    const SizedBox(width: 10),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.card,
-                        foregroundColor: AppColors.textPrimary,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          side: const BorderSide(color: AppColors.border),
-                        ),
-                        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-                      ),
-                      onPressed: () => Navigator.pop(ctx),
-                      child: const Text('Tutup'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-              ],
+                  ),
+                  const SizedBox(height: 10),
+                ],
+              ),
             ),
-          )),
+          ),
         );
       },
     );
   }
 
-  Widget _buildDetailRow(IconData icon, String label, String value) {
+  Widget _buildDetailRow(String label, String value) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: AppColors.goldPrimary, size: 17),
-          const SizedBox(width: 10),
           Expanded(
             flex: 4,
             child: Text(
@@ -591,48 +880,57 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
   Widget _buildStatusChip(ValetVehicleStatus status) {
     Color bg;
     Color fg;
-    IconData icon;
+    Color border;
 
     switch (status) {
       case ValetVehicleStatus.akanDatang:
-        bg = const Color(0xFF3D2E14);
+        bg = const Color(0xFF2B2112);
         fg = AppColors.goldPrimary;
-        icon = Icons.directions_car_rounded;
+        border = AppColors.goldBorder;
         break;
       case ValetVehicleStatus.terparkir:
         bg = AppColors.successGreenDark;
         fg = AppColors.successGreen;
-        icon = Icons.local_parking_rounded;
+        border = AppColors.successGreenBorder;
         break;
       case ValetVehicleStatus.mauDiambil:
         bg = const Color(0xFF0C2938);
         fg = const Color(0xFF38BDF8);
-        icon = Icons.key_rounded;
+        border = const Color(0xFF164E63);
         break;
       case ValetVehicleStatus.sudahDiambil:
-        bg = const Color(0xFF232630);
+        bg = const Color(0xFF1E2128);
         fg = AppColors.textSecondary;
-        icon = Icons.check_circle_outline_rounded;
+        border = AppColors.border;
         break;
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: border, width: 0.9),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, color: fg, size: 13),
-          const SizedBox(width: 5),
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: fg,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
           Text(
-            status.shortLabel,
+            status.shortLabel.toUpperCase(),
             style: TextStyle(
               color: fg,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.5,
             ),
           ),
         ],
@@ -649,173 +947,290 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header Petugas
           ParveHeader(
             officer: widget.officer,
-            unreadNotifications: 1,
+            unreadNotifications: _countMauDiambil + _countAkanDatang,
             onNotificationTap: widget.onOpenNotifications,
             onSwitchOfficer: widget.onSwitchOfficer,
           ),
           const SizedBox(height: 16),
 
-          // Title Section
+          // Title & Action Buttons Row
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Antrean & Daftar Kendaraan',
+                      'Antrean & Kendaraan Valet',
                       style: TextStyle(
                         color: AppColors.textPrimary,
-                        fontSize: 20,
+                        fontSize: 19.5,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -0.2,
                       ),
                     ),
                     SizedBox(height: 2),
                     Text(
-                      'Kelola mobil masuk, parkir di slot, dan permintaan ambil',
+                      'Sinkron real-time dengan pesanan aplikasi pelanggan & admin',
                       style: TextStyle(
                         color: AppColors.textSecondary,
-                        fontSize: 12.5,
+                        fontSize: 12,
                       ),
                     ),
                   ],
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: AppColors.card,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppColors.border),
+              const SizedBox(width: 8),
+              InkWell(
+                onTap: _handleManualRefresh,
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.card,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.sync_rounded,
+                        color: AppColors.goldPrimary,
+                        size: 14,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        _isRefreshing ? 'Sync...' : 'Sync',
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                child: Text(
-                  '${widget.vehicles.length} Total',
-                  style: const TextStyle(
-                    color: AppColors.goldPrimary,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
+              ),
+              const SizedBox(width: 6),
+              InkWell(
+                onTap: _showAddWalkInDialog,
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.goldDarkBg,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppColors.goldBorder),
+                  ),
+                  child: const Text(
+                    '+ Drop-Off',
+                    style: TextStyle(
+                      color: AppColors.goldPrimary,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
-          // Metrics Summary Cards
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _buildSummaryBadge(
-                  label: 'Mau Diparkir',
+          // Architectural 4-Column KPI Grid (Zero Emojis, Clean Typography)
+          Row(
+            children: [
+              Expanded(
+                child: _buildKpiMetricBox(
+                  label: 'DROP-OFF',
                   count: _countAkanDatang,
                   color: AppColors.goldPrimary,
-                  icon: Icons.directions_car_rounded,
                   isActive: _selectedFilter == 'Mau Diparkir',
                   onTap: () => setState(() => _selectedFilter = 'Mau Diparkir'),
                 ),
-                const SizedBox(width: 8),
-                _buildSummaryBadge(
-                  label: 'Terparkir',
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildKpiMetricBox(
+                  label: 'TERPARKIR',
                   count: _countTerparkir,
                   color: AppColors.successGreen,
-                  icon: Icons.local_parking_rounded,
                   isActive: _selectedFilter == 'Terparkir',
                   onTap: () => setState(() => _selectedFilter = 'Terparkir'),
                 ),
-                const SizedBox(width: 8),
-                _buildSummaryBadge(
-                  label: 'Mau Diambil',
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildKpiMetricBox(
+                  label: 'JEMPUT LOBI',
                   count: _countMauDiambil,
                   color: const Color(0xFF38BDF8),
-                  icon: Icons.key_rounded,
                   isActive: _selectedFilter == 'Mau Diambil',
                   onTap: () => setState(() => _selectedFilter = 'Mau Diambil'),
                 ),
-                const SizedBox(width: 8),
-                _buildSummaryBadge(
-                  label: 'Sudah Keluar',
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildKpiMetricBox(
+                  label: 'SELESAI',
                   count: _countSudahDiambil,
                   color: AppColors.textSecondary,
-                  icon: Icons.check_circle_outline_rounded,
                   isActive: _selectedFilter == 'Sudah Keluar',
                   onTap: () => setState(() => _selectedFilter = 'Sudah Keluar'),
                 ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // Search Bar
-          TextField(
-            controller: _searchController,
-            style: const TextStyle(color: AppColors.textPrimary, fontSize: 13.5),
-            onChanged: (val) => setState(() => _searchQuery = val),
-            decoration: InputDecoration(
-              hintText: 'Cari plat, pengemudi, mobil, atau slot...',
-              hintStyle: const TextStyle(color: AppColors.textSubtle, fontSize: 13),
-              filled: true,
-              fillColor: AppColors.card,
-              prefixIcon: const Icon(Icons.search_rounded, color: AppColors.goldPrimary, size: 19),
-              suffixIcon: _searchQuery.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.close_rounded, size: 18),
-                      onPressed: () {
-                        _searchController.clear();
-                        setState(() => _searchQuery = '');
-                      },
-                    )
-                  : null,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: AppColors.border),
               ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: AppColors.border),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: AppColors.goldPrimary),
-              ),
-            ),
+            ],
           ),
           const SizedBox(height: 12),
 
-          // Filter Segmented Chips
+          // Filter Lokasi Mall & Search Bar
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                height: 42,
+                decoration: BoxDecoration(
+                  color: AppColors.card,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    value: _selectedMall,
+                    dropdownColor: AppColors.card,
+                    icon: const Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: AppColors.goldPrimary,
+                      size: 18,
+                    ),
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    items: _mallOptions.map((mall) {
+                      return DropdownMenuItem(
+                        value: mall,
+                        child: Text(
+                          mall == 'Semua Lokasi Mall' ? 'Semua Mall (5)' : mall,
+                        ),
+                      );
+                    }).toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setState(() => _selectedMall = val);
+                      }
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: SizedBox(
+                  height: 42,
+                  child: TextField(
+                    controller: _searchController,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 12.5,
+                    ),
+                    onChanged: (val) => setState(() => _searchQuery = val),
+                    decoration: InputDecoration(
+                      hintText: 'Cari plat, tiket PV, nama, slot...',
+                      hintStyle: const TextStyle(
+                        color: AppColors.textSubtle,
+                        fontSize: 12,
+                      ),
+                      filled: true,
+                      fillColor: AppColors.card,
+                      prefixIcon: const Icon(
+                        Icons.search_rounded,
+                        color: AppColors.goldPrimary,
+                        size: 17,
+                      ),
+                      suffixIcon: _searchQuery.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.close_rounded, size: 16),
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _searchQuery = '');
+                              },
+                            )
+                          : null,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 0,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(
+                          color: AppColors.goldPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+
+          // Filter Segmented Tabs
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
               children: _filters.map((filter) {
                 final isSelected = _selectedFilter == filter;
                 return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(
-                      filter,
-                      style: TextStyle(
-                        color: isSelected ? Colors.black : AppColors.textSecondary,
-                        fontSize: 12,
-                        fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  padding: const EdgeInsets.only(right: 6),
+                  child: InkWell(
+                    onTap: () => setState(() => _selectedFilter = filter),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? AppColors.goldPrimary
+                            : AppColors.surface,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: isSelected
+                              ? AppColors.goldPrimary
+                              : AppColors.border,
+                        ),
+                      ),
+                      child: Text(
+                        filter,
+                        style: TextStyle(
+                          color: isSelected
+                              ? Colors.black
+                              : AppColors.textSecondary,
+                          fontSize: 11.5,
+                          fontWeight:
+                              isSelected ? FontWeight.w800 : FontWeight.w500,
+                        ),
                       ),
                     ),
-                    selected: isSelected,
-                    selectedColor: AppColors.goldPrimary,
-                    backgroundColor: AppColors.card,
-                    side: BorderSide(
-                      color: isSelected ? AppColors.goldPrimary : AppColors.border,
-                    ),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    onSelected: (selected) {
-                      if (selected) {
-                        setState(() => _selectedFilter = filter);
-                      }
-                    },
                   ),
                 );
               }).toList(),
@@ -823,49 +1238,49 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
           ),
           const SizedBox(height: 14),
 
-          // Vehicle List
           if (filtered.isEmpty)
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.all(32),
+              padding: const EdgeInsets.all(28),
               decoration: BoxDecoration(
                 color: AppColors.cardSubtle,
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: AppColors.border),
               ),
               child: Column(
                 children: [
-                  const Icon(Icons.car_crash_rounded, color: AppColors.textMuted, size: 40),
-                  const SizedBox(height: 12),
                   const Text(
-                    'Tidak Ada Kendaraan Sesuai Filter',
+                    'Tidak Ada Kendaraan pada Kategori Ini',
                     style: TextStyle(
                       color: AppColors.textPrimary,
                       fontSize: 14,
-                      fontWeight: FontWeight.w600,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    'Coba ubah kata kunci pencarian atau pilih filter status lain.',
+                    'Ubah filter lokasi mall atau tekan tombol Sync untuk menarik tiket terbaru dari Supabase.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12,
+                    ),
                   ),
-                  const SizedBox(height: 14),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.goldPrimary,
-                      foregroundColor: Colors.black,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  const SizedBox(height: 12),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.goldPrimary,
+                      side: const BorderSide(color: AppColors.goldBorder),
                     ),
                     onPressed: () {
                       _searchController.clear();
                       setState(() {
                         _selectedFilter = 'Semua';
+                        _selectedMall = 'Semua Lokasi Mall';
                         _searchQuery = '';
                       });
                     },
-                    child: const Text('Reset Filter'),
+                    child: const Text('Tampilkan Semua Antrean'),
                   ),
                 ],
               ),
@@ -888,60 +1303,65 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
     );
   }
 
-  Widget _buildSummaryBadge({
+  Widget _buildKpiMetricBox({
     required String label,
     required int count,
     required Color color,
-    required IconData icon,
     required bool isActive,
     required VoidCallback onTap,
   }) {
-    return Material(
-      color: isActive ? color.withValues(alpha: 0.15) : AppColors.card,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: isActive ? color : AppColors.border,
-              width: isActive ? 1.5 : 1.0,
-            ),
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: BoxDecoration(
+          color: isActive ? color.withValues(alpha: 0.12) : AppColors.card,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: isActive ? color : AppColors.border,
+            width: isActive ? 1.3 : 1.0,
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, color: color, size: 16),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  color: isActive ? color : AppColors.textSecondary,
-                  fontSize: 12,
-                  fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  count.toString(),
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: isActive ? color : AppColors.textMuted,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.5,
+                    ),
                   ),
                 ),
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: color,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '$count',
+              style: const TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 19,
+                fontWeight: FontWeight.w800,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -958,38 +1378,60 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: AppColors.border, width: 0.9),
+            border: Border.all(
+              color: vehicle.status == ValetVehicleStatus.mauDiambil
+                  ? const Color(0xFF164E63)
+                  : AppColors.border,
+              width: 1.0,
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Row 1: Plate & Status Badge
+              // Row 1: Plate, Ticket Code & Status Pill
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.black,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: AppColors.goldBorder),
-                    ),
-                    child: Text(
-                      vehicle.plateNumber,
-                      style: const TextStyle(
-                        color: AppColors.goldPrimary,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.8,
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF111318),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: AppColors.goldBorder),
+                        ),
+                        child: Text(
+                          vehicle.plateNumber,
+                          style: const TextStyle(
+                            color: AppColors.goldPrimary,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.7,
+                          ),
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      Text(
+                        vehicle.ticketNumber,
+                        style: const TextStyle(
+                          color: AppColors.textMuted,
+                          fontSize: 11.5,
+                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                   ),
                   _buildStatusChip(vehicle.status),
                 ],
               ),
               const SizedBox(height: 10),
 
-              // Row 2: Driver & Vehicle Model
+              // Row 2: Driver, Vehicle Model, Location & Slot Box
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -1001,25 +1443,35 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                           vehicle.driverName,
                           style: const TextStyle(
                             color: AppColors.textPrimary,
-                            fontSize: 14,
+                            fontSize: 14.5,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          vehicle.vehicleModel,
+                          '${vehicle.vehicleModel} · ${vehicle.locationName}',
                           style: const TextStyle(
                             color: AppColors.textSecondary,
-                            fontSize: 12.5,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          'Titik Lobi: ${vehicle.pickupLobby}',
+                          style: const TextStyle(
+                            color: AppColors.textMuted,
+                            fontSize: 11,
                           ),
                         ),
                       ],
                     ),
                   ),
-
-                  // Slot Info Box
+                  const SizedBox(width: 10),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
                     decoration: BoxDecoration(
                       color: AppColors.surface,
                       borderRadius: BorderRadius.circular(8),
@@ -1029,15 +1481,21 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         const Text(
-                          'Lokasi Slot',
-                          style: TextStyle(color: AppColors.textMuted, fontSize: 10),
+                          'SLOT',
+                          style: TextStyle(
+                            color: AppColors.textMuted,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.6,
+                          ),
                         ),
+                        const SizedBox(height: 1),
                         Text(
                           vehicle.slot,
                           style: const TextStyle(
                             color: AppColors.goldPrimary,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
                       ],
@@ -1045,104 +1503,114 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-              const Divider(color: AppColors.divider, height: 1),
               const SizedBox(height: 10),
+              const Divider(color: AppColors.divider, height: 1),
+              const SizedBox(height: 9),
 
-              // Row 3: Waktu Masuk & Quick Action Button
+              // Row 3: Timestamp & Operational Action
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.access_time_rounded, color: AppColors.textMuted, size: 14),
-                      const SizedBox(width: 5),
-                      Text(
-                        'Masuk: ${vehicle.entryTime}',
-                        style: const TextStyle(color: AppColors.textMuted, fontSize: 11.5),
-                      ),
-                    ],
+                  Text(
+                    'Masuk: ${vehicle.entryTime} · ${vehicle.paymentStatus}',
+                    style: const TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 11,
+                    ),
                   ),
-
-                  // Action Buttons based on status
                   if (vehicle.status == ValetVehicleStatus.akanDatang)
                     InkWell(
                       onTap: () => _showAssignSlotDialog(vehicle),
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(7),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
                         decoration: BoxDecoration(
                           color: AppColors.goldDarkBg,
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: BorderRadius.circular(7),
                           border: Border.all(color: AppColors.goldBorder),
                         ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.local_parking_rounded, color: AppColors.goldPrimary, size: 14),
-                            SizedBox(width: 5),
-                            Text(
-                              'Parkirkan',
-                              style: TextStyle(
-                                color: AppColors.goldPrimary,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
+                        child: const Text(
+                          'Tetapkan Slot',
+                          style: TextStyle(
+                            color: AppColors.goldPrimary,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    )
+                  else if (vehicle.status == ValetVehicleStatus.terparkir)
+                    InkWell(
+                      onTap: () {
+                        final updated = vehicle.copyWith(
+                          status: ValetVehicleStatus.mauDiambil,
+                          statusText: 'Siap di lobi',
+                          officerName: widget.officer.name,
+                          note:
+                              'Mobil sedang diantar petugas ke ${vehicle.pickupLobby}.',
+                        );
+                        final notif = OfficerNotification.fromVehicleStatus(
+                          vehicle: updated,
+                          status: ValetVehicleStatus.mauDiambil,
+                        );
+                        widget.onUpdateVehicle?.call(updated, notif);
+                      },
+                      borderRadius: BorderRadius.circular(7),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(7),
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: const Text(
+                          'Antar ke Lobi',
+                          style: TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                     )
                   else if (vehicle.status == ValetVehicleStatus.mauDiambil)
                     InkWell(
-                      onTap: () {
-                        final updated = vehicle.copyWith(
-                          status: ValetVehicleStatus.sudahDiambil,
-                          exitTime: '${DateTime.now().hour}.${DateTime.now().minute} WIB',
-                          note: 'Selesai serah terima di lobi.',
-                        );
-                                                final notifCard = OfficerNotification.fromVehicleStatus(vehicle: updated, status: ValetVehicleStatus.sudahDiambil);
-                        widget.onUpdateVehicle?.call(updated, notifCard);
-                      },
-                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => _showHandoverConfirmationDialog(vehicle),
+                      borderRadius: BorderRadius.circular(7),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 5,
+                        ),
                         decoration: BoxDecoration(
                           color: const Color(0xFF0C2938),
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: BorderRadius.circular(7),
                           border: Border.all(color: const Color(0xFF164E63)),
                         ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.check_circle_rounded, color: Color(0xFF38BDF8), size: 14),
-                            SizedBox(width: 5),
-                            Text(
-                              'Serahkan',
-                              style: TextStyle(
-                                color: Color(0xFF38BDF8),
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
+                        child: const Text(
+                          'Konfirmasi Serah Terima',
+                          style: TextStyle(
+                            color: Color(0xFF38BDF8),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     )
                   else
-                    const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'Lihat Detail',
-                          style: TextStyle(
-                            color: AppColors.goldMutedText,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        Icon(Icons.chevron_right_rounded, color: AppColors.goldMutedText, size: 16),
-                      ],
+                    const Text(
+                      'Detail Tiket >',
+                      style: TextStyle(
+                        color: AppColors.goldMutedText,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                 ],
               ),

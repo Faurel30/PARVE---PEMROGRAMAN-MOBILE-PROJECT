@@ -14,19 +14,64 @@ class Officer {
     required this.name,
     required this.shift,
     this.isDuty = true,
-    this.location = 'Pacific Place',
+    this.location = 'Summarecon Mall Bekasi',
     this.email = '',
     this.officerId = '',
     this.phone = '',
     this.uniqueCode = 'PV-7788',
   });
 
+  Officer copyWith({
+    String? initials,
+    String? name,
+    String? shift,
+    bool? isDuty,
+    String? location,
+    String? email,
+    String? officerId,
+    String? phone,
+    String? uniqueCode,
+  }) {
+    return Officer(
+      initials: initials ?? this.initials,
+      name: name ?? this.name,
+      shift: shift ?? this.shift,
+      isDuty: isDuty ?? this.isDuty,
+      location: location ?? this.location,
+      email: email ?? this.email,
+      officerId: officerId ?? this.officerId,
+      phone: phone ?? this.phone,
+      uniqueCode: uniqueCode ?? this.uniqueCode,
+    );
+  }
+
+  /// 5 Lokasi Mall Resmi PARVE (Sinkron dengan User App & Admin Web)
+  static const List<String> officialMalls = [
+    'Summarecon Mall Bekasi',
+    'Grand Indonesia',
+    'PIM 2',
+    'Senayan City',
+    'Pacific Place Jakarta',
+  ];
+
+  static const Officer andi = Officer(
+    initials: 'AS',
+    name: 'Andi Saputra',
+    shift: 'Shift 08.00–16.00',
+    isDuty: true,
+    location: 'Summarecon Mall Bekasi',
+    email: 'andi.saputra@parve.id',
+    officerId: 'PET-0810-00',
+    phone: '081211223344',
+    uniqueCode: 'PV-1122',
+  );
+
   static const Officer rizky = Officer(
     initials: 'RS',
     name: 'Rizky Saputra',
     shift: 'Shift 08.00–16.00',
     isDuty: true,
-    location: 'Pacific Place',
+    location: 'Pacific Place Jakarta',
     email: 'rizky.saputra@parve.id',
     officerId: 'PET-0810-01',
     phone: '081234567890',
@@ -38,7 +83,7 @@ class Officer {
     name: 'Fajar Hidayat',
     shift: 'Shift 14.00–22.00',
     isDuty: true,
-    location: 'Pacific Place',
+    location: 'Senayan City',
     email: 'fajar.hidayat@parve.id',
     officerId: 'PET-0810-02',
     phone: '081298765432',
@@ -55,13 +100,13 @@ enum ValetVehicleStatus {
   String get label {
     switch (this) {
       case ValetVehicleStatus.akanDatang:
-        return 'Akan Datang (Mau Diparkir)';
+        return 'Antrean Drop-Off (Mau Diparkir)';
       case ValetVehicleStatus.terparkir:
-        return 'Terparkir';
+        return 'Terparkir Aman';
       case ValetVehicleStatus.mauDiambil:
-        return 'Mau Diambil';
+        return 'Permintaan Jemput (Siapkan di Lobi)';
       case ValetVehicleStatus.sudahDiambil:
-        return 'Sudah Diambil / Keluar';
+        return 'Serah Terima Selesai';
     }
   }
 
@@ -90,6 +135,12 @@ class ValetVehicle {
   final String? exitTime;
   final String paymentStatus;
   final String ticketNumber;
+  final String locationName;
+  final String pickupLobby;
+  final String userEmail;
+  final int valetFee;
+  final int hourlyRate;
+  final String statusText;
   final String note;
   final String phoneNumber;
   final String officerName;
@@ -111,15 +162,22 @@ class ValetVehicle {
     this.exitTime,
     required this.paymentStatus,
     required this.ticketNumber,
+    this.locationName = 'Summarecon Mall Bekasi',
+    this.pickupLobby = 'The Downtown Walk • Lobi Utama',
+    this.userEmail = '',
+    this.valetFee = 35000,
+    this.hourlyRate = 5000,
+    this.statusText = 'Terparkir aman',
     this.note = '',
     this.phoneNumber = '0812-3456-7890',
-    this.officerName = 'Rizky Saputra',
-    this.imageUrl = 'https://images.unsplash.com/photo-1617814076367-b759c7d7e738?auto=format&fit=crop&w=800&q=80',
+    this.officerName = 'Andi Saputra',
+    this.imageUrl =
+        'https://images.unsplash.com/photo-1617814076367-b759c7d7e738?auto=format&fit=crop&w=800&q=80',
     this.transmission = 'Otomatis (AT)',
     this.fuelType = 'Bensin (Pertamax)',
-    this.bodyCondition = 'Mulus (Bebas Baret)',
-    this.color = 'Hitam Metalik',
-    this.keyLocker = 'Loker Valet VIP-02',
+    this.bodyCondition = 'Terverifikasi Normal',
+    this.color = 'Putih',
+    this.keyLocker = 'Loker Valet A-01',
   });
 
   ValetVehicle copyWith({
@@ -133,6 +191,12 @@ class ValetVehicle {
     String? exitTime,
     String? paymentStatus,
     String? ticketNumber,
+    String? locationName,
+    String? pickupLobby,
+    String? userEmail,
+    int? valetFee,
+    int? hourlyRate,
+    String? statusText,
     String? note,
     String? phoneNumber,
     String? officerName,
@@ -154,6 +218,12 @@ class ValetVehicle {
       exitTime: exitTime ?? this.exitTime,
       paymentStatus: paymentStatus ?? this.paymentStatus,
       ticketNumber: ticketNumber ?? this.ticketNumber,
+      locationName: locationName ?? this.locationName,
+      pickupLobby: pickupLobby ?? this.pickupLobby,
+      userEmail: userEmail ?? this.userEmail,
+      valetFee: valetFee ?? this.valetFee,
+      hourlyRate: hourlyRate ?? this.hourlyRate,
+      statusText: statusText ?? this.statusText,
       note: note ?? this.note,
       phoneNumber: phoneNumber ?? this.phoneNumber,
       officerName: officerName ?? this.officerName,
@@ -166,108 +236,251 @@ class ValetVehicle {
     );
   }
 
+  /// Konversi baris tabel `tickets` dari Supabase ke model `ValetVehicle`
+  factory ValetVehicle.fromSupabaseRow(
+    Map<String, dynamic> row, {
+    Map<String, Map<String, dynamic>>? profilesByEmail,
+  }) {
+    final ticketCode =
+        (row['ticket_code'] ?? 'PV-231126-0001').toString().trim();
+    final email = (row['user_email'] ?? '').toString().trim().toLowerCase();
+    final Map<String, dynamic>? profile =
+        (email.isNotEmpty && profilesByEmail != null)
+            ? profilesByEmail[email]
+            : null;
+
+    String driverName = (row['user_name'] ??
+            row['driver_name'] ??
+            profile?['full_name'] ??
+            profile?['name'] ??
+            '')
+        .toString()
+        .trim();
+    if (driverName.isEmpty) {
+      if (email.isNotEmpty && email.contains('@')) {
+        final localPart = email.split('@').first.replaceAll('.', ' ');
+        driverName = localPart
+            .split(' ')
+            .where((w) => w.isNotEmpty)
+            .map((w) => '${w[0].toUpperCase()}${w.substring(1)}')
+            .join(' ');
+      } else {
+        driverName = 'Pelanggan Valet';
+      }
+    }
+
+    final phone =
+        (profile?['phone'] ?? row['phone'] ?? '0812-8877-6655').toString();
+    final locationName =
+        (row['location_name'] ?? 'Summarecon Mall Bekasi').toString();
+    final pickupLobby =
+        (row['pickup_lobby'] ?? 'The Downtown Walk • Lobi Utama').toString();
+    final vehicleName = (row['vehicle_name'] ?? 'Toyota Veloz').toString();
+    final plateNumber = (row['plate_number'] ?? 'B 1234 PAR').toString();
+    final vehicleSpecs = (row['vehicle_specs'] ?? 'Putih • 2024').toString();
+    final colorPart = vehicleSpecs.contains('•')
+        ? vehicleSpecs.split('•').first.trim()
+        : vehicleSpecs;
+    final parkingArea =
+        (row['parking_area'] ?? 'B1 • Zona Valet A-01').toString();
+
+    String shortSlot = parkingArea;
+    if (parkingArea.contains('•')) {
+      shortSlot = parkingArea
+          .split('•')
+          .last
+          .replaceAll('Zona Valet', '')
+          .replaceAll('Valet Zone', '')
+          .replaceAll('Blok', '')
+          .replaceAll('VIP Zone', '')
+          .replaceAll('Valet Premier', '')
+          .trim();
+    }
+
+    final isActive = row['is_active'] != false;
+    final isPickupRequested = row['is_pickup_requested'] == true;
+    final rawStatusText =
+        (row['status_text'] ?? (isActive ? 'Terparkir aman' : 'Selesai'))
+            .toString();
+    final statusLower = rawStatusText.toLowerCase();
+
+    ValetVehicleStatus computedStatus;
+    if (!isActive || statusLower.contains('selesai')) {
+      computedStatus = ValetVehicleStatus.sudahDiambil;
+    } else if (isPickupRequested ||
+        statusLower.contains('lobi') ||
+        statusLower.contains('ambil') ||
+        statusLower.contains('antar') ||
+        statusLower.contains('jemput')) {
+      computedStatus = ValetVehicleStatus.mauDiambil;
+    } else if (statusLower.contains('menunggu') ||
+        statusLower.contains('drop') ||
+        statusLower.contains('baru') ||
+        shortSlot.toLowerCase().contains('menunggu')) {
+      computedStatus = ValetVehicleStatus.akanDatang;
+    } else {
+      computedStatus = ValetVehicleStatus.terparkir;
+    }
+
+    final entryTime = (row['entry_time'] ?? 'Hari ini • 10.30').toString();
+    final officerName =
+        (row['valet_officer_name'] ?? 'Andi Saputra').toString();
+    final paymentStatus = (row['payment_status'] ?? 'Lunas').toString();
+    final valetFee = row['valet_fee'] is int
+        ? row['valet_fee'] as int
+        : (int.tryParse((row['valet_fee'] ?? '35000').toString()) ?? 35000);
+    final hourlyRate = row['hourly_rate'] is int
+        ? row['hourly_rate'] as int
+        : (int.tryParse((row['hourly_rate'] ?? '5000').toString()) ?? 5000);
+
+    final noteText = switch (computedStatus) {
+      ValetVehicleStatus.akanDatang =>
+        'Kendaraan tiba di $pickupLobby ($locationName). Siapkan penempatan slot.',
+      ValetVehicleStatus.terparkir =>
+        'Terparkir aman di $parkingArea ($locationName). Kunci tersimpan di loker valet.',
+      ValetVehicleStatus.mauDiambil =>
+        'Pelanggan telah menyelesaikan pembayaran dan menunggu kendaraan di $pickupLobby.',
+      ValetVehicleStatus.sudahDiambil =>
+        'Serah terima kendaraan dan kunci di $pickupLobby telah selesai.',
+    };
+
+    return ValetVehicle(
+      id: ticketCode,
+      plateNumber: plateNumber,
+      driverName: driverName,
+      vehicleModel: '$vehicleName · $colorPart',
+      slot: shortSlot.isEmpty ? 'A-01' : shortSlot,
+      status: computedStatus,
+      entryTime: entryTime,
+      exitTime: computedStatus == ValetVehicleStatus.sudahDiambil
+          ? 'Selesai'
+          : null,
+      paymentStatus: paymentStatus,
+      ticketNumber: ticketCode,
+      locationName: locationName,
+      pickupLobby: pickupLobby,
+      userEmail: email,
+      valetFee: valetFee,
+      hourlyRate: hourlyRate,
+      statusText: rawStatusText,
+      note: noteText,
+      phoneNumber: phone,
+      officerName: officerName,
+      color: colorPart,
+      keyLocker: 'Loker $shortSlot',
+    );
+  }
+
   static List<ValetVehicle> generateSampleVehicles() {
     return [
       const ValetVehicle(
-        id: 'val-001',
-        plateNumber: 'B 1234 PAR',
-        driverName: 'Aditya Wijaya',
-        vehicleModel: 'Toyota Alphard · Hitam',
-        slot: 'A-018',
+        id: 'PV-231126-8782',
+        plateNumber: 'B 1234',
+        driverName: 'Calvin',
+        vehicleModel: 'Toyota · Putih',
+        slot: 'A-01',
         status: ValetVehicleStatus.terparkir,
-        entryTime: '14.15 WIB',
-        paymentStatus: 'Sudah Terverifikasi',
-        ticketNumber: 'PV-081026-0248',
-        note: 'Kunci disimpan di loker VIP 02. Mobil siap jalan.',
+        entryTime: '23 Nov 2026 · 10.33',
+        paymentStatus: 'Valet Lunas',
+        ticketNumber: 'PV-231126-8782',
+        locationName: 'Summarecon Mall Bekasi',
+        pickupLobby: 'The Downtown Walk • Lobi Utama',
+        note: 'Terparkir di B1 • Zona Valet A-01. Kunci tersimpan di Loker A-01.',
         phoneNumber: '0812-8877-6655',
-        officerName: 'Rizky Saputra',
-        imageUrl: 'https://images.unsplash.com/photo-1617814076367-b759c7d7e738?auto=format&fit=crop&w=800&q=80',
-        transmission: 'Otomatis (CVT)',
-        fuelType: 'Bensin (Pertamax Turbo)',
-        bodyCondition: 'Mulus / Bebas Baret',
-        color: 'Hitam Metalik',
-        keyLocker: 'Loker VIP-02',
+        officerName: 'Andi Saputra',
+        transmission: 'Otomatis (AT)',
+        fuelType: 'Bensin',
+        bodyCondition: 'Terverifikasi Normal',
+        color: 'Putih',
+        keyLocker: 'Loker A-01',
       ),
       const ValetVehicle(
-        id: 'val-002',
+        id: 'PV-231126-0248',
+        plateNumber: 'B 2148 SJD',
+        driverName: 'Dimas Pratama',
+        vehicleModel: 'Toyota Veloz · Putih',
+        slot: 'A-12',
+        status: ValetVehicleStatus.terparkir,
+        entryTime: '23 Nov 2026 · 09.15',
+        paymentStatus: 'Valet Lunas',
+        ticketNumber: 'PV-231126-0248',
+        locationName: 'Senayan City',
+        pickupLobby: 'Lobi Utama • Pintu Selatan',
+        note: 'Terparkir aman di B1 • Blok A-12.',
+        phoneNumber: '0812-3344-5566',
+        officerName: 'Andi Saputra',
+        transmission: 'Otomatis (CVT)',
+        fuelType: 'Bensin',
+        bodyCondition: 'Terverifikasi Normal',
+        color: 'Putih',
+        keyLocker: 'Loker A-12',
+      ),
+      const ValetVehicle(
+        id: 'PV-231126-0246',
         plateNumber: 'B 2024 FAK',
         driverName: 'Farhan Akbar',
         vehicleModel: 'Honda Civic · Putih',
-        slot: 'B-004',
+        slot: 'B-04',
         status: ValetVehicleStatus.mauDiambil,
-        entryTime: '13.30 WIB',
+        entryTime: '23 Nov 2026 · 13.30',
         exitTime: '14.30 WIB',
-        paymentStatus: 'Sudah Terverifikasi',
-        ticketNumber: 'PV-081026-0246',
-        note: 'Customer meminta mobil disiapkan di Lobi Barat GF.',
+        paymentStatus: 'Lunas',
+        ticketNumber: 'PV-231126-0246',
+        locationName: 'Grand Indonesia',
+        pickupLobby: 'East Mall • Pintu Arjuna',
+        statusText: 'Siap di lobi',
+        note: 'Pelanggan sudah membayar parkir dan menunggu di East Mall • Pintu Arjuna.',
         phoneNumber: '0813-2211-9988',
         officerName: 'Fajar Hidayat',
-        imageUrl: 'https://images.unsplash.com/photo-1590362891991-f776e747a588?auto=format&fit=crop&w=800&q=80',
         transmission: 'Otomatis (CVT)',
-        fuelType: 'Bensin (Pertamax)',
-        bodyCondition: 'Baret Halus Bumper Belakang',
+        fuelType: 'Bensin',
+        bodyCondition: 'Terverifikasi Normal',
         color: 'Putih Mutiara',
-        keyLocker: 'Loker Reguler B-04',
+        keyLocker: 'Loker B-04',
       ),
       const ValetVehicle(
-        id: 'val-003',
+        id: 'PV-231126-0250',
         plateNumber: 'B 8899 LUX',
         driverName: 'Jessica Tan',
         vehicleModel: 'Mercedes-Benz C200 · Abu-abu',
         slot: 'Menunggu Slot',
         status: ValetVehicleStatus.akanDatang,
-        entryTime: '14.38 WIB',
-        paymentStatus: 'Menunggu Konfirmasi',
-        ticketNumber: 'PV-081026-0250',
+        entryTime: '23 Nov 2026 · 14.38',
+        paymentStatus: 'Valet Lunas',
+        ticketNumber: 'PV-231126-0250',
+        locationName: 'Pacific Place Jakarta',
+        pickupLobby: 'Lobi Selatan • SCBD Lot 3–5',
+        statusText: 'Menunggu Parkir',
         note: 'Baru tiba di Lobi Drop-off. Pengemudi menyerahkan kunci.',
         phoneNumber: '0818-4455-6677',
         officerName: 'Rizky Saputra',
-        imageUrl: 'https://images.unsplash.com/photo-1618843479313-40f8afb4b4d8?auto=format&fit=crop&w=800&q=80',
         transmission: 'Otomatis (9G-Tronic)',
-        fuelType: 'Bensin (Pertamax Turbo)',
-        bodyCondition: 'Mulus Bersih / Cek Fisik OK',
+        fuelType: 'Bensin',
+        bodyCondition: 'Terverifikasi Normal',
         color: 'Abu-abu Selenite',
-        keyLocker: 'Loker Drop-off Lobi',
+        keyLocker: 'Loker Drop-off',
       ),
       const ValetVehicle(
-        id: 'val-004',
-        plateNumber: 'D 1455 KEL',
-        driverName: 'Dimas Setiawan',
-        vehicleModel: 'Hyundai Ioniq 5 · Emas',
-        slot: 'C-002 (EV)',
-        status: ValetVehicleStatus.akanDatang,
-        entryTime: '14.40 WIB',
-        paymentStatus: 'Sudah Terverifikasi',
-        ticketNumber: 'PV-081026-0251',
-        note: 'Permintaan parkir di slot charger EV Lantai B1.',
-        phoneNumber: '0811-9988-7766',
-        officerName: 'Rizky Saputra',
-        imageUrl: 'https://images.unsplash.com/photo-1549399542-7e3f8b79c341?auto=format&fit=crop&w=800&q=80',
-        transmission: 'Single Speed (EV)',
-        fuelType: 'Listrik (Baterai 82%)',
-        bodyCondition: 'Mulus Tanpa Catatan',
-        color: 'Gravity Gold Matte',
-        keyLocker: 'Loker EV C-02',
-      ),
-      const ValetVehicle(
-        id: 'val-005',
+        id: 'PV-231126-0240',
         plateNumber: 'B 9012 BOS',
         driverName: 'Hendra Gunawan',
         vehicleModel: 'BMW X5 · Hitam',
-        slot: 'A-001',
+        slot: 'C-08',
         status: ValetVehicleStatus.sudahDiambil,
-        entryTime: '11.00 WIB',
+        entryTime: '23 Nov 2026 · 11.00',
         exitTime: '14.10 WIB',
-        paymentStatus: 'Sudah Terverifikasi',
-        ticketNumber: 'PV-081026-0240',
-        note: 'Selesai serah terima di Lobi Utama oleh Petugas Fajar.',
+        paymentStatus: 'Lunas',
+        ticketNumber: 'PV-231126-0240',
+        locationName: 'Pacific Place Jakarta',
+        pickupLobby: 'Lobi Selatan • SCBD Lot 3–5',
+        statusText: 'Selesai',
+        note: 'Selesai serah terima di Lobi Selatan oleh Petugas Rizky.',
         phoneNumber: '0812-3344-5566',
-        officerName: 'Fajar Hidayat',
-        imageUrl: 'https://images.unsplash.com/photo-1555215695-3004980ad54e?auto=format&fit=crop&w=800&q=80',
+        officerName: 'Rizky Saputra',
         transmission: 'Otomatis (Steptronic)',
-        fuelType: 'Bensin (Pertamax Turbo)',
-        bodyCondition: 'Mulus / Terawat Baik',
-        color: 'Black Sapphire',
+        fuelType: 'Bensin',
+        bodyCondition: 'Terverifikasi Normal',
+        color: 'Hitam',
         keyLocker: 'Kunci Diserahkan',
       ),
     ];
@@ -295,9 +508,9 @@ class VehicleTicket {
     this.vehicleModel = 'Mobil Valet',
     required this.ticketNumber,
     this.slot = 'Area Valet',
-    this.scanTime = '8 Okt 2026',
+    this.scanTime = '23 Nov 2026',
     this.officerName = 'Petugas Valet',
-    this.paymentStatus = 'Sudah Terverifikasi',
+    this.paymentStatus = 'Lunas',
     this.exitApprovalStatus = 'Disetujui',
     this.isApproved = false,
     this.approvedBy,
@@ -305,35 +518,33 @@ class VehicleTicket {
     this.transactionStatus = 'Selesai',
   });
 
-  // Data default screen 2 Figma
   static const VehicleTicket sampleExitScan = VehicleTicket(
     plateNumber: 'B 1234 PAR',
     driverName: 'Aditya Wijaya',
     vehicleModel: 'Toyota Alphard · Hitam',
-    ticketNumber: 'PV-081026-0248',
-    slot: 'A-018',
-    scanTime: '8 Okt 2026 · 14.38 WIB',
+    ticketNumber: 'PV-231126-0248',
+    slot: 'A-18',
+    scanTime: '23 Nov 2026 · 14.38 WIB',
     officerName: 'Rizky Saputra',
-    paymentStatus: 'Sudah terverifikasi',
-    exitApprovalStatus: 'Belum disetujui',
+    paymentStatus: 'Lunas',
+    exitApprovalStatus: 'Siap Diserahkan',
     isApproved: false,
-    transactionStatus: 'Menunggu Persetujuan',
+    transactionStatus: 'Menunggu Serah Terima',
   );
 
-  // Data default screen 3 Figma
   static const VehicleTicket sampleApprovedExit = VehicleTicket(
     plateNumber: 'B 2024 FAK',
     driverName: 'Farhan Akbar',
     vehicleModel: 'Honda Civic · Putih',
-    ticketNumber: 'PV-081026-0246',
-    slot: 'B-004',
-    scanTime: '8 Okt 2026 · 14.28 WIB',
+    ticketNumber: 'PV-231126-0246',
+    slot: 'B-04',
+    scanTime: '23 Nov 2026 · 14.28 WIB',
     officerName: 'Fajar Hidayat',
-    paymentStatus: 'Sudah terverifikasi',
+    paymentStatus: 'Lunas',
     exitApprovalStatus: 'Keluar Disetujui',
     isApproved: true,
-    approvedBy: 'Admin Dimas Pratama',
-    approvalTime: '8 Okt 2026 · 14.30 WIB',
+    approvedBy: 'Sistem Valet PARVE',
+    approvalTime: '23 Nov 2026 · 14.30 WIB',
     transactionStatus: 'Selesai',
   );
 }
@@ -361,14 +572,14 @@ class OfficerNotification {
     this.vehicleStatus,
   });
 
-  /// Membuat notifikasi otomatis dari perubahan status kendaraan
   factory OfficerNotification.fromVehicleStatus({
     required ValetVehicle vehicle,
     required ValetVehicleStatus status,
     String? customNote,
   }) {
     final now = DateTime.now();
-    final timeStr = '${now.hour}.${now.minute.toString().padLeft(2, '0')}';
+    final timeStr =
+        '${now.hour.toString().padLeft(2, '0')}.${now.minute.toString().padLeft(2, '0')} WIB';
 
     String title;
     String subtitle;
@@ -376,29 +587,29 @@ class OfficerNotification {
 
     switch (status) {
       case ValetVehicleStatus.akanDatang:
-        title = 'Mobil Baru Tiba (Mau Diparkir)';
+        title = 'Kendaraan Baru Tiba di Lobi';
         subtitle = '${vehicle.plateNumber} · ${vehicle.driverName}';
-        author = 'Lobi Drop-off · ${vehicle.vehicleModel}';
+        author = '${vehicle.locationName} · ${vehicle.pickupLobby}';
         break;
       case ValetVehicleStatus.terparkir:
-        title = 'Kendaraan Terparkir di Slot';
-        subtitle = '${vehicle.plateNumber} · Slot ${vehicle.slot}';
-        author = 'Petugas ${vehicle.officerName} · ${vehicle.keyLocker}';
+        title = 'Kendaraan Terparkir di Slot ${vehicle.slot}';
+        subtitle = '${vehicle.plateNumber} · ${vehicle.driverName}';
+        author = '${vehicle.locationName} · Petugas ${vehicle.officerName}';
         break;
       case ValetVehicleStatus.mauDiambil:
-        title = 'Permintaan Ambil Kendaraan';
-        subtitle = '${vehicle.plateNumber} · Customer Menunggu di Lobi';
-        author = 'Pengemudi: ${vehicle.driverName} · Slot ${vehicle.slot}';
+        title = 'Permintaan Penjemputan Mobil';
+        subtitle = '${vehicle.plateNumber} · ${vehicle.driverName}';
+        author = 'Antar ke ${vehicle.pickupLobby} (${vehicle.locationName})';
         break;
       case ValetVehicleStatus.sudahDiambil:
-        title = 'Kendaraan Selesai Keluar';
-        subtitle = '${vehicle.plateNumber} · Serah Terima Selesai';
-        author = 'Petugas ${vehicle.officerName} · Selesai';
+        title = 'Serah Terima Kendaraan Selesai';
+        subtitle = '${vehicle.plateNumber} · ${vehicle.driverName}';
+        author = '${vehicle.locationName} · Petugas ${vehicle.officerName}';
         break;
     }
 
     return OfficerNotification(
-      id: 'notif-${now.millisecondsSinceEpoch}',
+      id: 'notif-${vehicle.ticketNumber}-${now.millisecondsSinceEpoch}',
       title: title,
       subtitle: subtitle,
       time: timeStr,
@@ -410,40 +621,46 @@ class OfficerNotification {
         driverName: vehicle.driverName,
         vehicleModel: vehicle.vehicleModel,
         ticketNumber: vehicle.ticketNumber,
-        slot: vehicle.slot,
+        slot: '${vehicle.locationName} · Slot ${vehicle.slot}',
         officerName: vehicle.officerName,
         paymentStatus: vehicle.paymentStatus,
-        exitApprovalStatus: status == ValetVehicleStatus.sudahDiambil
-            ? 'Keluar Disetujui'
-            : status.shortLabel,
+        exitApprovalStatus: status.shortLabel,
         isApproved: status == ValetVehicleStatus.sudahDiambil,
-        approvedBy: 'Sistem Valet Petugas',
+        approvedBy: 'Sistem Operasional PARVE',
         approvalTime: timeStr,
+        transactionStatus: status.shortLabel,
       ),
     );
   }
 
-  /// Menghasilkan daftar notifikasi awal berdasarkan status tiap kendaraan
-  static List<OfficerNotification> generateInitialNotifications(List<ValetVehicle> vehicles) {
+  static List<OfficerNotification> generateInitialNotifications(
+    List<ValetVehicle> vehicles,
+  ) {
     final list = <OfficerNotification>[];
 
     for (final v in vehicles) {
       list.add(
         OfficerNotification(
-          id: 'init-notif-${v.id}',
+          id: 'init-notif-${v.ticketNumber}',
           title: switch (v.status) {
-            ValetVehicleStatus.akanDatang => 'Mobil Baru Tiba (Mau Diparkir)',
-            ValetVehicleStatus.terparkir => 'Kendaraan Terparkir di Slot',
-            ValetVehicleStatus.mauDiambil => 'Permintaan Ambil Kendaraan',
-            ValetVehicleStatus.sudahDiambil => 'Kendaraan Selesai Keluar',
+            ValetVehicleStatus.akanDatang => 'Kendaraan Baru Tiba di Lobi',
+            ValetVehicleStatus.terparkir =>
+              'Kendaraan Terparkir di Slot ${v.slot}',
+            ValetVehicleStatus.mauDiambil => 'Permintaan Penjemputan Mobil',
+            ValetVehicleStatus.sudahDiambil =>
+              'Serah Terima Kendaraan Selesai',
           },
           subtitle: '${v.plateNumber} · ${v.driverName}',
           time: v.exitTime ?? v.entryTime,
           authorInfo: switch (v.status) {
-            ValetVehicleStatus.akanDatang => 'Lobi Drop-off · ${v.vehicleModel}',
-            ValetVehicleStatus.terparkir => 'Slot ${v.slot} · ${v.keyLocker}',
-            ValetVehicleStatus.mauDiambil => 'Lobi Pick-up · Siapkan Mobil',
-            ValetVehicleStatus.sudahDiambil => 'Petugas ${v.officerName} · Selesai',
+            ValetVehicleStatus.akanDatang =>
+              '${v.locationName} · ${v.pickupLobby}',
+            ValetVehicleStatus.terparkir =>
+              '${v.locationName} · Slot ${v.slot}',
+            ValetVehicleStatus.mauDiambil =>
+              'Antar ke ${v.pickupLobby} (${v.locationName})',
+            ValetVehicleStatus.sudahDiambil =>
+              '${v.locationName} · Petugas ${v.officerName}',
           },
           vehicleStatus: v.status,
           isDetailOpen: v.status == ValetVehicleStatus.mauDiambil,
@@ -452,13 +669,14 @@ class OfficerNotification {
             driverName: v.driverName,
             vehicleModel: v.vehicleModel,
             ticketNumber: v.ticketNumber,
-            slot: v.slot,
+            slot: '${v.locationName} · Slot ${v.slot}',
             officerName: v.officerName,
             paymentStatus: v.paymentStatus,
             exitApprovalStatus: v.status.shortLabel,
             isApproved: v.status == ValetVehicleStatus.sudahDiambil,
-            approvedBy: 'Sistem Petugas',
+            approvedBy: 'Sistem Operasional PARVE',
             approvalTime: v.exitTime ?? v.entryTime,
+            transactionStatus: v.status.shortLabel,
           ),
         ),
       );
@@ -467,15 +685,16 @@ class OfficerNotification {
     return list;
   }
 
-  static final OfficerNotification sampleFigmaNotification = OfficerNotification(
+  static final OfficerNotification sampleFigmaNotification =
+      OfficerNotification(
     id: 'notif-1',
-    title: 'Keluar Disetujui',
+    title: 'Permintaan Penjemputan Mobil',
     subtitle: 'B 2024 FAK · Farhan Akbar',
-    time: '14.30',
-    authorInfo: 'Dimas Pratama · Detail notifikasi terbuka',
+    time: '14.30 WIB',
+    authorInfo: 'Grand Indonesia · East Mall Pintu Arjuna',
     ticket: VehicleTicket.sampleApprovedExit,
     isRead: false,
     isDetailOpen: true,
-    vehicleStatus: ValetVehicleStatus.sudahDiambil,
+    vehicleStatus: ValetVehicleStatus.mauDiambil,
   );
 }

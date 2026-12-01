@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/models/ticket_data.dart';
 import '../../../core/services/auth_service.dart';
 import '../petugas_home_screen.dart';
 import 'login_screen.dart';
@@ -23,20 +24,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
 
-  String _selectedLocation = 'Pacific Place';
+  String _selectedLocation = Officer.officialMalls.first;
   String _selectedShift = 'Shift 08.00–16.00';
   bool _isObscurePass = true;
   bool _isObscureConfirm = true;
   bool _agreedToTerms = false;
   bool _isLoading = false;
 
-  final List<String> _locations = [
-    'Pacific Place',
-    'Grand Indonesia',
-    'Senayan City',
-    'Plaza Indonesia',
-    'Central Park',
-  ];
+  final List<String> _locations = Officer.officialMalls;
 
   final List<String> _shifts = [
     'Shift 08.00–16.00',
@@ -120,7 +115,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               ),
               const SizedBox(height: 16),
               const Text(
-                'Registrasi Berhasil!',
+                'Registrasi Petugas Berhasil',
                 style: TextStyle(
                   color: AppColors.textPrimary,
                   fontSize: 18,
@@ -129,7 +124,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               ),
               const SizedBox(height: 8),
               Text(
-                'Akun petugas atas nama ${result.officer!.name} (${result.officer!.officerId}) telah aktif.\n\nKode Unik Login Petugas: ${result.officer!.uniqueCode}',
+                'Akun petugas atas nama ${result.officer!.name} (${result.officer!.officerId}) telah terdaftar di $_selectedLocation dan tersinkron ke Supabase.\n\nKode Otorisasi Shift: ${result.officer!.uniqueCode}',
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                   color: AppColors.textSecondary,
@@ -200,12 +195,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
         ),
         centerTitle: true,
         title: const Text(
-          'Registrasi Petugas',
+          'REGISTRASI PETUGAS',
           style: TextStyle(
             color: AppColors.goldPrimary,
-            fontSize: 14,
+            fontSize: 13,
             fontWeight: FontWeight.w800,
-            letterSpacing: 2.0,
+            letterSpacing: 1.8,
           ),
         ),
       ),
@@ -214,310 +209,297 @@ class _RegisterScreenState extends State<RegisterScreen> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 540),
             child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Header logo & badge
-                Row(
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(color: AppColors.goldBorder, width: 1),
-                      ),
-                      child: ClipOval(
-                        child: Image.asset(
-                          'assets/images/parve_logo.png',
-                          fit: BoxFit.cover,
+                    Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: AppColors.goldBorder,
+                              width: 1,
+                            ),
+                          ),
+                          child: ClipOval(
+                            child: Image.asset(
+                              'assets/images/parve_logo.png',
+                              fit: BoxFit.cover,
+                            ),
+                          ),
                         ),
+                        const SizedBox(width: 12),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.goldDarkBg,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: AppColors.goldBorder),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.person_add_alt_1_rounded,
+                                color: AppColors.goldPrimary,
+                                size: 14,
+                              ),
+                              SizedBox(width: 6),
+                              Text(
+                                'PENDAFTARAN PERSONEL VALET',
+                                style: TextStyle(
+                                  color: AppColors.goldPrimary,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.8,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'Daftar Personel Baru',
+                      style: TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 25,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: AppColors.goldDarkBg,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppColors.goldBorder),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Data petugas yang didaftarkan akan langsung tersinkron ke database Supabase dan dashboard Admin Mall.',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 13.2,
+                        height: 1.45,
                       ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.person_add_alt_1_rounded,
-                            color: AppColors.goldPrimary,
-                            size: 14,
+                    ),
+                    const SizedBox(height: 24),
+                    AuthTextField(
+                      label: 'Nama Lengkap Petugas',
+                      hintText: 'contoh: Rizky Saputra',
+                      controller: _nameController,
+                      prefixIcon: Icons.person_outline_rounded,
+                      textCapitalization: TextCapitalization.words,
+                      validator: (val) {
+                        if (val == null || val.trim().isEmpty) {
+                          return 'Nama lengkap wajib diisi';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    AuthTextField(
+                      label: 'ID Petugas / NIP',
+                      hintText: 'contoh: PET-0810-05',
+                      controller: _officerIdController,
+                      prefixIcon: Icons.badge_outlined,
+                      textCapitalization: TextCapitalization.characters,
+                      validator: (val) {
+                        if (val == null || val.trim().isEmpty) {
+                          return 'ID Petugas wajib diisi';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    AuthTextField(
+                      label: 'Email Dinas Petugas',
+                      hintText: 'contoh: nama.petugas@parve.id',
+                      controller: _emailController,
+                      prefixIcon: Icons.mail_outline_rounded,
+                      keyboardType: TextInputType.emailAddress,
+                      validator: (val) {
+                        if (val == null || val.trim().isEmpty) {
+                          return 'Email wajib diisi';
+                        }
+                        if (!val.contains('@') || !val.contains('.')) {
+                          return 'Format email tidak valid';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    AuthTextField(
+                      label: 'Nomor Kontak / WhatsApp',
+                      hintText: 'contoh: 081234567890',
+                      controller: _phoneController,
+                      prefixIcon: Icons.phone_outlined,
+                      keyboardType: TextInputType.phone,
+                      validator: (val) {
+                        if (val == null || val.trim().isEmpty) {
+                          return 'Nomor HP wajib diisi';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    _buildDropdownField(
+                      label: 'Lokasi Penugasan Mall Resmi',
+                      icon: Icons.location_on_outlined,
+                      value: _selectedLocation,
+                      items: _locations,
+                      onChanged: (val) {
+                        if (val != null) {
+                          setState(() => _selectedLocation = val);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    _buildDropdownField(
+                      label: 'Jadwal Shift Kerja',
+                      icon: Icons.access_time_rounded,
+                      value: _selectedShift,
+                      items: _shifts,
+                      onChanged: (val) {
+                        if (val != null) {
+                          setState(() => _selectedShift = val);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    AuthTextField(
+                      label: 'Kata Sandi',
+                      hintText: 'Minimal 6 karakter',
+                      controller: _passwordController,
+                      prefixIcon: Icons.lock_outline_rounded,
+                      isPassword: true,
+                      isObscure: _isObscurePass,
+                      onToggleObscure: () {
+                        setState(() => _isObscurePass = !_isObscurePass);
+                      },
+                      validator: (val) {
+                        if (val == null || val.trim().isEmpty) {
+                          return 'Kata sandi wajib diisi';
+                        }
+                        if (val.trim().length < 6) {
+                          return 'Kata sandi minimal 6 karakter';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    AuthTextField(
+                      label: 'Konfirmasi Kata Sandi',
+                      hintText: 'Ulangi kata sandi Anda',
+                      controller: _confirmPasswordController,
+                      prefixIcon: Icons.lock_outline_rounded,
+                      isPassword: true,
+                      isObscure: _isObscureConfirm,
+                      onToggleObscure: () {
+                        setState(() => _isObscureConfirm = !_isObscureConfirm);
+                      },
+                      validator: (val) {
+                        if (val == null || val.trim().isEmpty) {
+                          return 'Konfirmasi kata sandi wajib diisi';
+                        }
+                        if (val != _passwordController.text) {
+                          return 'Konfirmasi kata sandi tidak cocok';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: Checkbox(
+                            value: _agreedToTerms,
+                            activeColor: AppColors.goldPrimary,
+                            checkColor: Colors.black,
+                            side: const BorderSide(
+                              color: AppColors.border,
+                              width: 1.5,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            onChanged: (val) {
+                              setState(() => _agreedToTerms = val ?? false);
+                            },
                           ),
-                          SizedBox(width: 6),
-                          Text(
-                            'FORMULIR AKUN BARU',
+                        ),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Saya menyatakan data personel benar & siap menjalankan SOP Serah Terima Valet PARVE.',
                             style: TextStyle(
-                              color: AppColors.goldPrimary,
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.8,
+                              color: AppColors.textSecondary,
+                              fontSize: 12.5,
+                              height: 1.4,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 28),
+                    AuthPrimaryButton(
+                      text: 'Daftarkan Akun Petugas',
+                      leadingIcon: Icons.person_add_rounded,
+                      isLoading: _isLoading,
+                      variant: AuthButtonVariant.goldFilled,
+                      onPressed: _handleRegister,
+                    ),
+                    const SizedBox(height: 24),
+                    Center(
+                      child: Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          const Text(
+                            'Sudah memiliki akun petugas? ',
+                            style: TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 13,
+                            ),
+                          ),
+                          GestureDetector(
+                            onTap: () {
+                              Navigator.pushReplacement(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => const LoginScreen(),
+                                ),
+                              );
+                            },
+                            child: const Text(
+                              'Masuk Terminal',
+                              style: TextStyle(
+                                color: AppColors.goldPrimary,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                decoration: TextDecoration.underline,
+                                decorationColor: AppColors.goldPrimary,
+                              ),
                             ),
                           ),
                         ],
                       ),
                     ),
+                    const SizedBox(height: 24),
                   ],
                 ),
-                const SizedBox(height: 14),
-
-                const Text(
-                  'Daftar Petugas Baru',
-                  style: TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: 26,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.3,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Lengkapi data resmi untuk verifikasi identitas sebagai petugas parkir valet PARVE.',
-                  style: TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 13.5,
-                    height: 1.45,
-                  ),
-                ),
-                const SizedBox(height: 24),
-
-                // Nama Lengkap
-                AuthTextField(
-                  label: 'Nama Lengkap',
-                  hintText: 'contoh: Rizky Saputra',
-                  controller: _nameController,
-                  prefixIcon: Icons.person_outline_rounded,
-                  textCapitalization: TextCapitalization.words,
-                  validator: (val) {
-                    if (val == null || val.trim().isEmpty) {
-                      return 'Nama lengkap wajib diisi';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                // ID / NIP Petugas
-                AuthTextField(
-                  label: 'ID Petugas / NIP',
-                  hintText: 'contoh: PET-0810-03',
-                  controller: _officerIdController,
-                  prefixIcon: Icons.badge_outlined,
-                  textCapitalization: TextCapitalization.characters,
-                  validator: (val) {
-                    if (val == null || val.trim().isEmpty) {
-                      return 'ID Petugas wajib diisi';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                // Email Petugas
-                AuthTextField(
-                  label: 'Email Petugas',
-                  hintText: 'contoh: nama.petugas@parve.id',
-                  controller: _emailController,
-                  prefixIcon: Icons.mail_outline_rounded,
-                  keyboardType: TextInputType.emailAddress,
-                  validator: (val) {
-                    if (val == null || val.trim().isEmpty) {
-                      return 'Email wajib diisi';
-                    }
-                    if (!val.contains('@') || !val.contains('.')) {
-                      return 'Format email tidak valid';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                // Nomor Telepon / WA
-                AuthTextField(
-                  label: 'Nomor WhatsApp / HP',
-                  hintText: 'contoh: 081234567890',
-                  controller: _phoneController,
-                  prefixIcon: Icons.phone_outlined,
-                  keyboardType: TextInputType.phone,
-                  validator: (val) {
-                    if (val == null || val.trim().isEmpty) {
-                      return 'Nomor HP wajib diisi';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                // Dropdown Lokasi Penugasan
-                _buildDropdownField(
-                  label: 'Lokasi Penugasan',
-                  icon: Icons.location_on_outlined,
-                  value: _selectedLocation,
-                  items: _locations,
-                  onChanged: (val) {
-                    if (val != null) {
-                      setState(() => _selectedLocation = val);
-                    }
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                // Dropdown Shift Kerja
-                _buildDropdownField(
-                  label: 'Shift Kerja',
-                  icon: Icons.access_time_rounded,
-                  value: _selectedShift,
-                  items: _shifts,
-                  onChanged: (val) {
-                    if (val != null) {
-                      setState(() => _selectedShift = val);
-                    }
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                // Kata Sandi
-                AuthTextField(
-                  label: 'Kata Sandi',
-                  hintText: 'Minimal 6 karakter',
-                  controller: _passwordController,
-                  prefixIcon: Icons.lock_outline_rounded,
-                  isPassword: true,
-                  isObscure: _isObscurePass,
-                  onToggleObscure: () {
-                    setState(() => _isObscurePass = !_isObscurePass);
-                  },
-                  validator: (val) {
-                    if (val == null || val.trim().isEmpty) {
-                      return 'Kata sandi wajib diisi';
-                    }
-                    if (val.trim().length < 6) {
-                      return 'Kata sandi minimal 6 karakter';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                // Konfirmasi Kata Sandi
-                AuthTextField(
-                  label: 'Konfirmasi Kata Sandi',
-                  hintText: 'Ulangi kata sandi Anda',
-                  controller: _confirmPasswordController,
-                  prefixIcon: Icons.lock_outline_rounded,
-                  isPassword: true,
-                  isObscure: _isObscureConfirm,
-                  onToggleObscure: () {
-                    setState(() => _isObscureConfirm = !_isObscureConfirm);
-                  },
-                  validator: (val) {
-                    if (val == null || val.trim().isEmpty) {
-                      return 'Konfirmasi kata sandi wajib diisi';
-                    }
-                    if (val != _passwordController.text) {
-                      return 'Konfirmasi kata sandi tidak cocok';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                // Agreement Checkbox
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: 24,
-                      height: 24,
-                      child: Checkbox(
-                        value: _agreedToTerms,
-                        activeColor: AppColors.goldPrimary,
-                        checkColor: Colors.black,
-                        side: const BorderSide(color: AppColors.border, width: 1.5),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        onChanged: (val) {
-                          setState(() => _agreedToTerms = val ?? false);
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        'Saya menyatakan data di atas benar & siap mematuhi SOP Keamanan Valet PARVE.',
-                        style: TextStyle(
-                          color: AppColors.textSecondary,
-                          fontSize: 12.5,
-                          height: 1.4,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 28),
-
-                // Submit Button
-                AuthPrimaryButton(
-                  text: 'Daftar Akun Petugas',
-                  leadingIcon: Icons.person_add_rounded,
-                  isLoading: _isLoading,
-                  variant: AuthButtonVariant.goldFilled,
-                  onPressed: _handleRegister,
-                ),
-                const SizedBox(height: 24),
-
-                // Link to Login
-                Center(
-                  child: Wrap(
-                    alignment: WrapAlignment.center,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      const Text(
-                        'Sudah memiliki akun? ',
-                        style: TextStyle(
-                          color: AppColors.textSecondary,
-                          fontSize: 13,
-                        ),
-                      ),
-                      GestureDetector(
-                        onTap: () {
-                          Navigator.pushReplacement(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => const LoginScreen(),
-                            ),
-                          );
-                        },
-                        child: const Text(
-                          'Masuk di sini',
-                          style: TextStyle(
-                            color: AppColors.goldPrimary,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            decoration: TextDecoration.underline,
-                            decorationColor: AppColors.goldPrimary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 24),
-              ],
+              ),
             ),
           ),
         ),
-      ))),
+      ),
     );
   }
 
@@ -561,7 +543,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   value: item,
                   child: Row(
                     children: [
-                      Icon(icon, color: AppColors.goldPrimary.withValues(alpha: 0.8), size: 18),
+                      Icon(
+                        icon,
+                        color: AppColors.goldPrimary.withValues(alpha: 0.8),
+                        size: 18,
+                      ),
                       const SizedBox(width: 10),
                       Text(
                         item,
@@ -583,4 +569,3 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 }
-
