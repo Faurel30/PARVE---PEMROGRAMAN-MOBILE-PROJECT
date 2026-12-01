@@ -15,6 +15,8 @@ function initParveDashboard() {
     formatIndonesianDateTime,
     getElapsedSeconds,
     formatStopwatch,
+    getTicketTimeInfo,
+    getTicketFeeBreakdown,
     getAccumulatedHours,
     getParkingFee,
     getOccupiedSlots,
@@ -31,12 +33,14 @@ function initParveDashboard() {
     getConnectionStatus,
     updateTicketStatusRemote,
     completeTicketRemote,
+    extendTicketTimeRemote,
     updateMallSlotRemote,
     topUpWalletRemote,
     updateSettingsRemote,
     addOfficerRemote,
     deleteOfficerRemote,
     onStatusChange,
+    onTimeEvent,
   } = ParveStore;
 
   const SECTION_TITLES = {
@@ -50,6 +54,8 @@ function initParveDashboard() {
   };
 
   let globalSearchQuery = "";
+  let activeDetailTicketId = null;
+  const lastAlertedTimeState = {};
 
   // Profil & Tema (Capslock Tanpa Emoji)
   const nameEl = document.getElementById("adminNameDisplay");
@@ -115,6 +121,7 @@ function initParveDashboard() {
   ["filterTicketStatus", "filterTicketMall"].forEach((id) =>
     document.getElementById(id)?.addEventListener("change", renderTickets)
   );
+  document.getElementById("filterUserTimeStatus")?.addEventListener("change", renderUserTimeMonitor);
   ["filterTrxType", "filterTrxMethod"].forEach((id) =>
     document.getElementById(id)?.addEventListener("change", renderTransactions)
   );
@@ -144,6 +151,42 @@ function initParveDashboard() {
     if (status === "Menuju lobi penjemputan") return "badge-warn";
     if (status === "Diserahkan ke petugas") return "badge-gold";
     return "badge-muted";
+  }
+
+  function remainingToneClass(info) {
+    if (info.timeState === "expired") return "danger";
+    if (info.timeState === "expiring") return "warn";
+    return "";
+  }
+
+  function formatRemainingText(t, info) {
+    if (!t.isActive) return `Batas ${info.totalAllowedMinutes} mnt • Selesai`;
+    const extTag = info.extendedMinutes > 0 ? ` (+${info.extendedMinutes} mnt)` : "";
+    if (info.remainingSeconds <= 0) {
+      const f = getTicketFeeBreakdown(t);
+      return `Lewat ${formatStopwatch(Math.abs(info.remainingSeconds))} • Akumulasi ${formatRupiah(f.overtimeHourlyRate)}/jam`;
+    }
+    return `Sisa ${formatStopwatch(info.remainingSeconds)} • Batas ${info.totalAllowedMinutes} mnt${extTag}`;
+  }
+
+  function formatTicketFeeLine(t) {
+    const f = getTicketFeeBreakdown(t);
+    if (f.overtimeHours > 0) {
+      return `${f.baseHours} jam (${formatRupiah(f.baseFee)}) + Akumulasi ${f.overtimeHours} jam (${formatRupiah(f.overtimeFee)}) = ${formatRupiah(f.totalParkingFee)}`;
+    }
+    const extNote =
+      f.extensionCount > 0 ? ` • Extend ${f.extensionCount}x (${formatRupiah(f.extensionFeeTotal)})` : "";
+    return `${f.baseHours} jam • ${formatRupiah(f.baseFee)}${extNote}`;
+  }
+
+  function renderTimeAlertBadge(t, info = getTicketTimeInfo(t)) {
+    const cls = info.alertText ? info.badgeClass : "hidden";
+    return `<span class="badge time-alert-badge ${cls}" data-time-badge-id="${t.id}">${escapeHtml(info.alertText)}</span>`;
+  }
+
+  function renderExtensionPill(t, info = getTicketTimeInfo(t)) {
+    const cls = info.extendedMinutes > 0 ? "" : "hidden";
+    return `<span class="badge badge-gold time-ext-pill ${cls}" data-ext-badge-id="${t.id}">+${info.extendedMinutes} mnt</span>`;
   }
 
   function populateSelectOptions() {
@@ -231,20 +274,22 @@ function initParveDashboard() {
     document.getElementById("overviewRecentTickets").innerHTML = activeTickets.length
       ? activeTickets
           .slice(0, 5)
-          .map(
-            (t) => `
+          .map((t) => {
+            const feeInfo = getTicketFeeBreakdown(t);
+            return `
             <div class="recent-item">
               <div>
                 <strong>${escapeHtml(t.ticketCode)}</strong> • ${escapeHtml(t.plateNumber)}
-                <div class="muted-text">${escapeHtml(t.locationName)} — ${escapeHtml(t.userName)}</div>
+                <div class="muted-text">${escapeHtml(t.locationName)} — <strong>${escapeHtml(t.userName)}</strong></div>
               </div>
               <div style="text-align:right">
                 <div class="stopwatch-pill" data-stopwatch-id="${t.id}">${formatStopwatch(getElapsedSeconds(t))}</div>
                 <div><span class="badge ${statusBadgeClass(t.statusText)}">${escapeHtml(t.statusText)}</span></div>
+                <div class="status-total-fee" data-total-fee-id="${t.id}">Total Biaya: <strong>${formatRupiah(feeInfo.grandTotalWithExtension)}</strong></div>
               </div>
             </div>
-          `
-          )
+          `;
+          })
           .join("")
       : `<p class="muted-text">Belum ada tiket aktif saat ini.</p>`;
   }
@@ -273,8 +318,9 @@ function initParveDashboard() {
     }
 
     tbody.innerHTML = filtered
-      .map(
-        (t) => `
+      .map((t) => {
+        const feeInfo = getTicketFeeBreakdown(t);
+        return `
         <tr>
           <td>
             <strong>${escapeHtml(t.ticketCode)}</strong>
@@ -291,9 +337,11 @@ function initParveDashboard() {
           <td>${escapeHtml(t.valetOfficerName)}</td>
           <td>
             <div class="stopwatch-pill" data-stopwatch-id="${t.id}">${formatStopwatch(getElapsedSeconds(t))}</div>
-            <div class="muted-text" data-fee-id="${t.id}">${getAccumulatedHours(t)} jam • ${formatRupiah(getParkingFee(t))}</div>
           </td>
-          <td><span class="badge ${statusBadgeClass(t.statusText)}">${escapeHtml(t.statusText)}</span></td>
+          <td>
+            <div><span class="badge ${statusBadgeClass(t.statusText)}">${escapeHtml(t.statusText)}</span></div>
+            <div class="status-total-fee" data-total-fee-id="${t.id}">Total Biaya: <strong>${formatRupiah(feeInfo.grandTotalWithExtension)}</strong></div>
+          </td>
           <td>
             <div class="action-group">
               <button class="btn btn-subtle btn-sm" data-detail-ticket="${t.id}" type="button">Detail</button>
@@ -301,8 +349,8 @@ function initParveDashboard() {
             </div>
           </td>
         </tr>
-      `
-      )
+      `;
+      })
       .join("");
   }
 
@@ -376,7 +424,7 @@ function initParveDashboard() {
       <div class="kpi-card">
         <span class="kpi-label">Pendapatan Parkir Gedung</span>
         <span class="kpi-value">${formatRupiah(sumByType("Parkir gedung"))}</span>
-        <span class="kpi-sub">Tarif aktif ${formatRupiah(state.settings.hourlyRate)}/jam</span>
+        <span class="kpi-sub">Tarif ${formatRupiah(state.settings.hourlyRate)}/jam • Akumulasi ${formatRupiah(state.settings.overtimeHourlyRate ?? 20000)}/jam</span>
       </div>
       <div class="kpi-card">
         <span class="kpi-label">Total Top-Up Dompet PARVE</span>
@@ -440,10 +488,168 @@ function initParveDashboard() {
   }
 
   // 6. RENDER TARIF & PETUGAS
+  function formatIsoTimeLabel(iso) {
+    if (!iso) return "-";
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    const months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+    return `${d.getDate()} ${months[d.getMonth()]} • ${formatTimeDot(d)} WIB`;
+  }
+
+  function renderUserTimeMonitor() {
+    const { tickets, settings } = getState();
+    const tbody = document.getElementById("userTimeTableBody");
+    const summaryEl = document.getElementById("userTimeSummaryCards");
+    const pillEl = document.getElementById("userTimeSummaryPill");
+    const logEl = document.getElementById("userExtensionLogList");
+    if (!tbody) return;
+
+    const activeTickets = tickets.filter((t) => t.isActive);
+    const alertTickets = activeTickets.filter((t) => {
+      const s = getTicketTimeInfo(t).timeState;
+      return s === "expiring" || s === "expired";
+    });
+    const extendedTickets = tickets.filter((t) => Number(t.extendedMinutes || 0) > 0);
+
+    if (pillEl) pillEl.textContent = `${activeTickets.length} Tiket Aktif`;
+    if (summaryEl) {
+      summaryEl.innerHTML = `
+        <div class="kpi-card">
+          <span class="kpi-label">Tiket Sedang Berjalan</span>
+          <span class="kpi-value">${activeTickets.length}</span>
+          <span class="kpi-sub">Batas awal ${settings.defaultDurationMinutes || 120} menit</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Mulai Expired / Akumulasi</span>
+          <span class="kpi-value" style="color:${alertTickets.length ? "var(--danger-text)" : "inherit"}">${alertTickets.length}</span>
+          <span class="kpi-sub">Peringatan ${settings.warningThresholdMinutes || 15} mnt • Akumulasi ${formatRupiah(settings.overtimeHourlyRate ?? 20000)}/jam</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">User Extend Waktu</span>
+          <span class="kpi-value">${extendedTickets.length}</span>
+          <span class="kpi-sub">+${settings.extensionStepMinutes || 30} mnt / extend (${formatRupiah(settings.extensionFee ?? 15000)})</span>
+        </div>
+      `;
+    }
+
+    const filter = document.getElementById("filterUserTimeStatus")?.value || "active";
+    const filtered = tickets.filter((t) => {
+      const info = getTicketTimeInfo(t);
+      if (filter === "active" && !t.isActive) return false;
+      if (filter === "alert" && (!t.isActive || (info.timeState !== "expiring" && info.timeState !== "expired"))) {
+        return false;
+      }
+      if (filter === "extended" && info.extendedMinutes <= 0) return false;
+      if (globalSearchQuery) {
+        const hay = `${t.ticketCode} ${t.userName} ${t.plateNumber} ${t.locationName}`.toLowerCase();
+        if (!hay.includes(globalSearchQuery)) return false;
+      }
+      return true;
+    });
+
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="6" class="muted-text" style="text-align:center;padding:20px;">Tidak ada data waktu user yang sesuai filter.</td></tr>`;
+    } else {
+      tbody.innerHTML = filtered
+        .map((t) => {
+          const info = getTicketTimeInfo(t);
+          const feeInfo = getTicketFeeBreakdown(t);
+          const startLabel = formatTimeDot(new Date(t.parkingStartedAt));
+          const extInfo =
+            info.extendedMinutes > 0
+              ? `<span class="badge badge-gold">+${info.extendedMinutes} mnt (${info.extensionCount}x • ${formatRupiah(feeInfo.extensionFeeTotal)})</span>
+                 <div class="muted-text">Terakhir: ${escapeHtml(formatIsoTimeLabel(t.lastExtendedAt))}</div>`
+              : `<span class="muted-text">Belum extend (Extend: ${formatRupiah(settings.extensionFee ?? 15000)})</span>`;
+
+          return `
+            <tr>
+              <td>
+                <strong>${escapeHtml(t.userName)}</strong>
+                <div class="muted-text">${escapeHtml(t.ticketCode)} • ${escapeHtml(t.plateNumber)}</div>
+              </td>
+              <td>
+                <div>Masuk: <strong>${startLabel} WIB</strong></div>
+                <div class="muted-text">Batas ${info.totalAllowedMinutes} mnt (s.d. ${info.expiresTimeText} WIB)</div>
+              </td>
+              <td>
+                <div class="stopwatch-pill" data-stopwatch-id="${t.id}">${formatStopwatch(getElapsedSeconds(t))}</div>
+                <div class="status-total-fee" data-total-fee-id="${t.id}">Total Biaya: <strong>${formatRupiah(feeInfo.grandTotalWithExtension)}</strong></div>
+              </td>
+              <td>${extInfo}</td>
+              <td><span class="badge ${info.badgeClass}" data-time-status-id="${t.id}">${escapeHtml(info.label)}</span></td>
+              <td>
+                <div class="action-group">
+                  ${
+                    t.isActive
+                      ? `<button class="btn btn-gold btn-sm" data-extend-ticket="${t.id}" type="button">+${settings.extensionStepMinutes || 30} mnt (${formatRupiah(settings.extensionFee ?? 15000)})</button>`
+                      : ""
+                  }
+                  <button class="btn btn-subtle btn-sm" data-detail-ticket="${t.id}" type="button">Detail</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
+    }
+
+    if (logEl) {
+      const logs = [];
+      tickets.forEach((t) => {
+        (t.extensionHistory || []).forEach((h) => {
+          logs.push({
+            ticketCode: t.ticketCode,
+            userName: t.userName,
+            plateNumber: t.plateNumber,
+            addedMinutes: h.addedMinutes,
+            fee: h.fee,
+            at: h.at,
+            source: h.source || "Aplikasi User",
+          });
+        });
+      });
+      logs.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+
+      logEl.innerHTML = logs.length
+        ? logs
+            .slice(0, 10)
+            .map(
+              (l) => `
+              <div class="extension-log-item">
+                <div>
+                  <strong>${escapeHtml(l.userName)}</strong> (${escapeHtml(l.ticketCode)} • ${escapeHtml(l.plateNumber)})
+                  <div class="muted-text">Sumber: ${escapeHtml(l.source)} • ${escapeHtml(formatIsoTimeLabel(l.at))}</div>
+                </div>
+                <div style="text-align:right">
+                  <span class="badge badge-gold">+${l.addedMinutes} menit</span>
+                  ${l.fee > 0 ? `<div class="muted-text">${formatRupiah(l.fee)}</div>` : ""}
+                </div>
+              </div>
+            `
+            )
+            .join("")
+        : `<p class="muted-text">Belum ada aktivitas tambah waktu dari user.</p>`;
+    }
+  }
+
   function renderSettings() {
     const { settings, officers } = getState();
-    document.getElementById("inputValetFee").value = settings.valetFee;
-    document.getElementById("inputHourlyRate").value = settings.hourlyRate;
+    const valetEl = document.getElementById("inputValetFee");
+    const hourlyEl = document.getElementById("inputHourlyRate");
+    const defDurEl = document.getElementById("inputDefaultDurationMinutes");
+    const warnEl = document.getElementById("inputWarningMinutes");
+    const stepEl = document.getElementById("inputExtensionStepMinutes");
+    const extFeeEl = document.getElementById("inputExtensionFee");
+    const overtimeEl = document.getElementById("inputOvertimeHourlyRate");
+    if (valetEl && document.activeElement !== valetEl) valetEl.value = settings.valetFee;
+    if (hourlyEl && document.activeElement !== hourlyEl) hourlyEl.value = settings.hourlyRate;
+    if (defDurEl && document.activeElement !== defDurEl) defDurEl.value = settings.defaultDurationMinutes || 120;
+    if (warnEl && document.activeElement !== warnEl) warnEl.value = settings.warningThresholdMinutes || 15;
+    if (stepEl && document.activeElement !== stepEl) stepEl.value = settings.extensionStepMinutes || 30;
+    if (extFeeEl && document.activeElement !== extFeeEl) extFeeEl.value = settings.extensionFee ?? 15000;
+    if (overtimeEl && document.activeElement !== overtimeEl) {
+      overtimeEl.value = settings.overtimeHourlyRate ?? 20000;
+    }
 
     document.getElementById("officersList").innerHTML = officers
       .map(
@@ -458,6 +664,8 @@ function initParveDashboard() {
       `
       )
       .join("");
+
+    renderUserTimeMonitor();
   }
 
   // 7. RENDER PENGATURAN DATABASE SUPABASE
@@ -530,8 +738,12 @@ function initParveDashboard() {
 
   // DETAIL & UPDATE STATUS TIKET
   function openTicketDetail(ticketId) {
-    const ticket = getState().tickets.find((t) => t.id === ticketId);
+    const state = getState();
+    const ticket = state.tickets.find((t) => t.id === ticketId);
     if (!ticket) return;
+    activeDetailTicketId = ticket.id;
+    const info = getTicketTimeInfo(ticket);
+    const stepMinutes = Number(state.settings.extensionStepMinutes || 30);
 
     document.getElementById("detailTicketCode").textContent = ticket.ticketCode;
     document.getElementById("detailTicketSubtitle").textContent = `${ticket.locationName} • ${ticket.parkingArea}`;
@@ -544,9 +756,12 @@ function initParveDashboard() {
           <div class="muted-text">${escapeHtml(ticket.vehicleSpecs)}</div>
         </div>
         <div class="detail-box">
-          <small>Durasi &amp; Estimasi Biaya Parkir</small>
+          <small>Durasi, Batas Waktu &amp; Biaya Parkir</small>
           <div class="stopwatch-pill" data-stopwatch-id="${ticket.id}">${formatStopwatch(getElapsedSeconds(ticket))}</div>
-          <div data-fee-id="${ticket.id}">${getAccumulatedHours(ticket)} jam • ${formatRupiah(getParkingFee(ticket))}</div>
+          <div data-fee-id="${ticket.id}">${escapeHtml(formatTicketFeeLine(ticket))}</div>
+          <div class="remaining-text ${remainingToneClass(info)}" data-remaining-id="${ticket.id}">${escapeHtml(formatRemainingText(ticket, info))}</div>
+          <div class="muted-text">Masuk ${formatTimeDot(new Date(ticket.parkingStartedAt))} WIB • Target selesai ${info.expiresTimeText} WIB</div>
+          <div class="muted-text">Extend: ${formatRupiah(state.settings.extensionFee ?? 15000)} • Akumulasi lewat waktu: ${formatRupiah(state.settings.overtimeHourlyRate ?? 20000)}/jam</div>
           <div class="muted-text">Valet (${formatRupiah(ticket.valetFeeAmount)}) • ${escapeHtml(ticket.valetPaymentMethod)}</div>
         </div>
       </div>
@@ -554,12 +769,37 @@ function initParveDashboard() {
         ticket.isActive
           ? `
         <div class="detail-box" style="margin-bottom:14px;">
-          <small>Perbarui Tahap Perjalanan Kendaraan</small>
+          <small>Perbarui Tahap Perjalanan &amp; Extend Waktu</small>
           <div class="action-group" style="margin-top:8px;">
             <button class="btn btn-subtle btn-sm" data-set-status="Diserahkan ke petugas" data-tid="${ticket.id}" type="button">1. Diserahkan</button>
             <button class="btn btn-subtle btn-sm" data-set-status="Terparkir aman" data-tid="${ticket.id}" type="button">2. Terparkir Aman</button>
             <button class="btn btn-subtle btn-sm" data-set-status="Menuju lobi penjemputan" data-tid="${ticket.id}" type="button">3. Menuju Lobi</button>
+            <button class="btn btn-subtle btn-sm" data-extend-ticket="${ticket.id}" type="button">+ Extend (${stepMinutes} mnt • ${formatRupiah(state.settings.extensionFee ?? 15000)})</button>
             <button class="btn btn-gold btn-sm" data-complete-ticket="${ticket.id}" type="button">4. Selesaikan &amp; Bayar</button>
+          </div>
+        </div>
+      `
+          : ""
+      }
+      ${
+        ticket.extensionHistory && ticket.extensionHistory.length
+          ? `
+        <div style="margin-bottom:14px;">
+          <strong>Riwayat Tambah Waktu (${ticket.extensionHistory.length}x • Total +${info.extendedMinutes} menit)</strong>
+          <div class="journey-list">
+            ${ticket.extensionHistory
+              .map(
+                (h) => `
+              <div class="journey-step">
+                <div>
+                  <strong>+${h.addedMinutes} menit (${escapeHtml(h.source || "Aplikasi User")})</strong>
+                  <div class="muted-text">${h.fee > 0 ? formatRupiah(h.fee) : "Perpanjangan waktu"}</div>
+                </div>
+                <strong>${escapeHtml(formatIsoTimeLabel(h.at))}</strong>
+              </div>
+            `
+              )
+              .join("")}
           </div>
         </div>
       `
@@ -580,6 +820,49 @@ function initParveDashboard() {
       </div>
     `;
     openModal("detailModal");
+  }
+
+  async function extendTicketTime(ticketId) {
+    const state = getState();
+    const ticket = state.tickets.find((t) => t.id === ticketId);
+    if (!ticket || !ticket.isActive) return;
+
+    const addedMinutes = Math.max(5, Number(state.settings.extensionStepMinutes || 30));
+    const fee = Math.max(0, Number(state.settings.extensionFee ?? 15000));
+    const nowIso = new Date().toISOString();
+
+    if (ticket.bookedDurationMinutes == null) {
+      ticket.bookedDurationMinutes = Number(state.settings.defaultDurationMinutes || 120);
+    }
+    ticket.extendedMinutes = Number(ticket.extendedMinutes || 0) + addedMinutes;
+    ticket.extensionCount = Number(ticket.extensionCount || 0) + 1;
+    ticket.lastExtendedAt = nowIso;
+    ticket.extensionHistory = Array.isArray(ticket.extensionHistory) ? ticket.extensionHistory : [];
+    ticket.extensionHistory.push({
+      addedMinutes,
+      fee,
+      at: nowIso,
+      source: "Admin / Simulasi User",
+    });
+
+    const totalMinutes = ticket.bookedDurationMinutes + ticket.extendedMinutes;
+    const expiresAtMs = ticket.parkingStartedAt + totalMinutes * 60 * 1000;
+    ticket.expiresAtMs = expiresAtMs;
+    const expiresAtIso = new Date(expiresAtMs).toISOString();
+
+    lastAlertedTimeState[ticket.id] = getTicketTimeInfo(ticket).timeState;
+    saveState(state);
+    renderAll();
+    if (activeDetailTicketId === ticket.id && !document.getElementById("detailModal")?.classList.contains("hidden")) {
+      openTicketDetail(ticket.id);
+    }
+
+    const res = await extendTicketTimeRemote(ticket, expiresAtIso);
+    showToast(
+      res && res.ok === false
+        ? `Extend ${ticket.userName} (+${addedMinutes} mnt • ${formatRupiah(fee)}) tersimpan lokal.`
+        : `Extend waktu ${ticket.userName} (${ticket.ticketCode}) +${addedMinutes} menit (${formatRupiah(fee)}) berhasil.`
+    );
   }
 
   function updateTicketStatus(ticketId, nextStatus) {
@@ -610,16 +893,21 @@ function initParveDashboard() {
     if (!ticket || !ticket.isActive) return;
 
     const elapsed = getElapsedSeconds(ticket);
+    const feeInfo = getTicketFeeBreakdown(ticket);
     const hours = Math.max(1, Math.ceil(elapsed / 3600));
-    const parkingFee = hours * ticket.hourlyRate;
+    const parkingFee = feeInfo.totalParkingFee;
     const timeNow = formatTimeDot();
+    const overtimeNote =
+      feeInfo.overtimeHours > 0
+        ? ` + Akumulasi ${feeInfo.overtimeHours} jam (${formatRupiah(feeInfo.overtimeFee)})`
+        : "";
 
     ticket.frozenElapsedSeconds = elapsed;
     ticket.isActive = false;
     ticket.statusText = "Selesai";
     ticket.journeySteps.push({
       title: "Selesai",
-      subtitle: `Kendaraan diserahkan • Parkir ${hours} jam (${formatRupiah(parkingFee)}) lunas`,
+      subtitle: `Kendaraan diserahkan • Parkir ${feeInfo.baseHours} jam${overtimeNote} (${formatRupiah(parkingFee)}) lunas`,
       time: timeNow,
     });
 
@@ -627,7 +915,7 @@ function initParveDashboard() {
       id: `TRX-${Date.now().toString().slice(-8)}`,
       date: `Hari ini • ${timeNow}`,
       type: "Parkir gedung",
-      subtitle: `${ticket.locationName} • ${ticket.plateNumber} (${hours} jam)`,
+      subtitle: `${ticket.locationName} • ${ticket.plateNumber} (${hours} jam${overtimeNote})`,
       method: ticket.valetPaymentMethod,
       amount: parkingFee,
     };
@@ -647,6 +935,9 @@ function initParveDashboard() {
 
     const completeBtn = e.target.closest("[data-complete-ticket]");
     if (completeBtn) return completeTicket(completeBtn.dataset.completeTicket);
+
+    const extendBtn = e.target.closest("[data-extend-ticket]");
+    if (extendBtn) return extendTicketTime(extendBtn.dataset.extendTicket);
 
     const statusBtn = e.target.closest("[data-set-status]");
     if (statusBtn) return updateTicketStatus(statusBtn.dataset.tid, statusBtn.dataset.setStatus);
@@ -731,15 +1022,40 @@ function initParveDashboard() {
     showToast(`Berhasil top-up ${formatRupiah(amount)} untuk ${user.fullName}.`);
   });
 
-  document.getElementById("tariffForm")?.addEventListener("submit", (e) => {
+  document.getElementById("tariffForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const state = getState();
     state.settings.valetFee = Number(document.getElementById("inputValetFee").value);
     state.settings.hourlyRate = Number(document.getElementById("inputHourlyRate").value);
+    state.settings.defaultDurationMinutes = Math.max(
+      10,
+      Number(document.getElementById("inputDefaultDurationMinutes")?.value || 120)
+    );
+    state.settings.warningThresholdMinutes = Math.max(
+      1,
+      Number(document.getElementById("inputWarningMinutes")?.value || 15)
+    );
+    state.settings.extensionStepMinutes = Math.max(
+      5,
+      Number(document.getElementById("inputExtensionStepMinutes")?.value || 30)
+    );
+    state.settings.extensionFee = Math.max(
+      0,
+      Number(document.getElementById("inputExtensionFee")?.value ?? 15000)
+    );
+    state.settings.overtimeHourlyRate = Math.max(
+      0,
+      Number(document.getElementById("inputOvertimeHourlyRate")?.value ?? 20000)
+    );
+    state.settings.pricingRuleV2 = true;
     saveState(state);
-    updateSettingsRemote(state.settings);
     renderAll();
-    showToast("Tarif valet & parkir gedung berhasil disimpan.");
+    const res = await updateSettingsRemote(state.settings);
+    showToast(
+      res && res.partial
+        ? "Tarif & batas waktu tersimpan lokal (jalankan supabase_schema.sql untuk kolom waktu di Supabase)."
+        : "Tarif, batas waktu, & pengaturan tambah waktu berhasil disimpan."
+    );
   });
 
   document.getElementById("officerForm")?.addEventListener("submit", (e) => {
@@ -809,14 +1125,64 @@ function initParveDashboard() {
     getState().tickets.forEach((t) => {
       if (!t.isActive) return;
       const secs = getElapsedSeconds(t);
+      const info = getTicketTimeInfo(t);
+      const feeInfo = getTicketFeeBreakdown(t);
+
       document.querySelectorAll(`[data-stopwatch-id="${t.id}"]`).forEach((el) => {
         el.textContent = formatStopwatch(secs);
       });
       document.querySelectorAll(`[data-fee-id="${t.id}"]`).forEach((el) => {
-        el.textContent = `${getAccumulatedHours(t)} jam • ${formatRupiah(getParkingFee(t))}`;
+        el.textContent = formatTicketFeeLine(t);
       });
+      document.querySelectorAll(`[data-total-fee-id="${t.id}"]`).forEach((el) => {
+        el.innerHTML = `Total Biaya: <strong>${formatRupiah(feeInfo.grandTotalWithExtension)}</strong>`;
+      });
+      document.querySelectorAll(`[data-time-badge-id="${t.id}"]`).forEach((el) => {
+        if (info.alertText) {
+          el.className = `badge time-alert-badge ${info.badgeClass}`;
+          el.textContent = info.alertText;
+        } else {
+          el.className = "badge time-alert-badge hidden";
+          el.textContent = "";
+        }
+      });
+      document.querySelectorAll(`[data-ext-badge-id="${t.id}"]`).forEach((el) => {
+        if (info.extendedMinutes > 0) {
+          el.className = "badge badge-gold time-ext-pill";
+          el.textContent = `+${info.extendedMinutes} mnt`;
+        } else {
+          el.className = "badge badge-gold time-ext-pill hidden";
+        }
+      });
+      document.querySelectorAll(`[data-remaining-id="${t.id}"]`).forEach((el) => {
+        const tone = remainingToneClass(info);
+        el.className = tone ? `remaining-text ${tone}` : "remaining-text";
+        el.textContent = formatRemainingText(t, info);
+      });
+      document.querySelectorAll(`[data-time-status-id="${t.id}"]`).forEach((el) => {
+        el.className = `badge ${info.badgeClass}`;
+        el.textContent = info.label;
+      });
+
+      const prevState = lastAlertedTimeState[t.id];
+      if (prevState && prevState !== info.timeState) {
+        if (info.timeState === "expiring") {
+          showToast(`Peringatan: Waktu parkir ${t.userName} (${t.ticketCode}) mulai expired!`);
+        } else if (info.timeState === "expired") {
+          showToast(`Habis Waktu: Parkir ${t.userName} (${t.ticketCode}) telah melewati batas waktu!`);
+        }
+      }
+      lastAlertedTimeState[t.id] = info.timeState;
     });
   }
+
+  onTimeEvent((evt) => {
+    if (evt?.type === "extended" && evt.ticket) {
+      showToast(
+        `User ${evt.ticket.userName} (${evt.ticket.ticketCode}) menambah waktu +${evt.addedMinutes} menit!`
+      );
+    }
+  });
 
   onStatusChange(renderAll);
   renderAll();

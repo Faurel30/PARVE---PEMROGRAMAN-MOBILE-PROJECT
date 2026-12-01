@@ -12,9 +12,20 @@ const ParveStore = (() => {
     message: "Menghubungkan ke Supabase...",
   };
   const statusListeners = [];
+  const timeEventListeners = [];
+  let hasCompletedInitialPull = false;
 
   const createDefaultState = () => ({
-    settings: { valetFee: 35000, hourlyRate: 5000 },
+    settings: {
+      valetFee: 35000,
+      hourlyRate: 5000,
+      defaultDurationMinutes: 120,
+      warningThresholdMinutes: 15,
+      extensionStepMinutes: 30,
+      extensionFee: 15000,
+      overtimeHourlyRate: 20000,
+      pricingRuleV2: true,
+    },
     malls: [],
     officers: [
       { id: "off-1", name: "Andi Saputra", mallName: "Senayan City" },
@@ -30,6 +41,38 @@ const ParveStore = (() => {
 
   let state = null;
   state = createDefaultState();
+  const localTicketExtensions = {};
+
+  function loadPersistedSettings() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed?.settings) {
+        state.settings = { ...state.settings, ...parsed.settings };
+        if (!parsed.settings.pricingRuleV2) {
+          state.settings.extensionFee = 15000;
+          state.settings.overtimeHourlyRate = 20000;
+          state.settings.pricingRuleV2 = true;
+        }
+      }
+      if (Array.isArray(parsed?.tickets)) {
+        parsed.tickets.forEach((t) => {
+          if (t?.id && (t.extendedMinutes > 0 || (t.extensionHistory && t.extensionHistory.length))) {
+            localTicketExtensions[t.id] = {
+              bookedDurationMinutes: t.bookedDurationMinutes ?? null,
+              extendedMinutes: Number(t.extendedMinutes || 0),
+              extensionCount: Number(t.extensionCount || 0),
+              lastExtendedAt: t.lastExtendedAt || null,
+              extensionHistory: Array.isArray(t.extensionHistory) ? t.extensionHistory : [],
+              expiresAtMs: t.expiresAtMs ?? null,
+            };
+          }
+        });
+      }
+    } catch (_) {}
+  }
+  loadPersistedSettings();
 
   function saveState(nextState) {
     if (nextState) state = nextState;
@@ -40,6 +83,18 @@ const ParveStore = (() => {
 
   function onStatusChange(cb) {
     if (typeof cb === "function") statusListeners.push(cb);
+  }
+
+  function onTimeEvent(cb) {
+    if (typeof cb === "function") timeEventListeners.push(cb);
+  }
+
+  function notifyTimeEvent(evt) {
+    timeEventListeners.forEach((cb) => {
+      try {
+        cb(evt);
+      } catch (_) {}
+    });
   }
 
   function notifySync() {
@@ -218,6 +273,41 @@ const ParveStore = (() => {
     return now;
   }
 
+  function parseFlexibleTimeMs(rawTime, refMs) {
+    if (!rawTime) return null;
+    if (typeof rawTime === "number") return rawTime;
+    const str = String(rawTime).trim();
+    if (!str) return null;
+    const utcMs = new Date(str).getTime();
+    const hasExplicitTz = /(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(str);
+    if (hasExplicitTz && !isNaN(utcMs)) return utcMs;
+    const localIso = str.replace(/(?:Z|[+-]\d{2}(?::?\d{2})?)$/i, "").replace(" ", "T");
+    const localMs = new Date(localIso).getTime();
+    if (!isNaN(localMs)) return localMs;
+    return !isNaN(utcMs) ? utcMs : refMs || null;
+  }
+
+  function parseExtensionHistory(raw) {
+    let arr = raw;
+    if (typeof raw === "string") {
+      try {
+        arr = JSON.parse(raw);
+      } catch (_) {
+        arr = [];
+      }
+    }
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .filter((item) => item && typeof item === "object")
+      .map((item) => ({
+        addedMinutes: Number(item.addedMinutes ?? item.added_minutes ?? item.minutes ?? 0),
+        fee: Number(item.fee ?? 0),
+        at: item.at || item.created_at || new Date().toISOString(),
+        source: item.source || "Aplikasi User",
+      }))
+      .filter((item) => item.addedMinutes > 0);
+  }
+
   const Mappers = {
     mallFromDb: (r) => {
       const totalSlots = Number(r.total_slots ?? 15);
@@ -233,12 +323,42 @@ const ParveStore = (() => {
       };
     },
 
-    ticketFromDb: (r, profilesByEmail = {}) => {
+    ticketFromDb: (r, profilesByEmail = {}, prevTicketById = {}) => {
       const startedMs = parseTicketStartMs(r);
+      const prev = prevTicketById[r.id] || localTicketExtensions[r.id] || null;
 
       const isActive = r.is_active !== undefined ? Boolean(r.is_active) : true;
       const entryTime = r.entry_time || formatTimeDot(new Date(startedMs));
       const statusText = !isActive ? "Selesai" : r.status_text || "Terparkir aman";
+
+      const hasDbExt = r.extended_minutes !== undefined && r.extended_minutes !== null;
+      const bookedDurationMinutes =
+        r.booked_duration_minutes != null
+          ? Number(r.booked_duration_minutes)
+          : (prev?.bookedDurationMinutes ?? null);
+      const extendedMinutes = hasDbExt
+        ? Number(r.extended_minutes)
+        : Number(prev?.extendedMinutes ?? 0);
+      const extensionCount =
+        r.extension_count != null
+          ? Number(r.extension_count)
+          : Number(prev?.extensionCount ?? (extendedMinutes > 0 ? 1 : 0));
+      const lastExtendedAt = r.last_extended_at || prev?.lastExtendedAt || null;
+      let extensionHistory =
+        r.extension_history !== undefined && r.extension_history !== null
+          ? parseExtensionHistory(r.extension_history)
+          : (prev?.extensionHistory || []);
+      if (extendedMinutes > 0 && extensionHistory.length === 0) {
+        extensionHistory = [
+          {
+            addedMinutes: extendedMinutes,
+            fee: 0,
+            at: lastExtendedAt || new Date().toISOString(),
+            source: "Aplikasi User",
+          },
+        ];
+      }
+      const expiresAtMs = r.expires_at ? parseFlexibleTimeMs(r.expires_at, startedMs) : (prev?.expiresAtMs ?? null);
 
       const steps = [
         { title: "Diserahkan ke petugas", subtitle: r.pickup_lobby || r.location_name, time: entryTime },
@@ -276,11 +396,19 @@ const ParveStore = (() => {
         valetPaymentMethod: r.payment_status ?? "Lunas",
         valetFeeAmount: Number(r.valet_fee ?? 35000),
         hourlyRate: Number(r.hourly_rate ?? 5000),
+        overtimeHourlyRate:
+          r.overtime_hourly_rate != null ? Number(r.overtime_hourly_rate) : null,
         statusText,
         isActive,
         parkingStartedAt: startedMs,
         frozenElapsedSeconds:
           !isActive && r.frozen_elapsed_seconds != null ? Number(r.frozen_elapsed_seconds) : null,
+        bookedDurationMinutes,
+        extendedMinutes,
+        extensionCount,
+        lastExtendedAt,
+        extensionHistory,
+        expiresAtMs,
         journeySteps: steps,
       };
     },
@@ -458,8 +586,13 @@ const ParveStore = (() => {
         if (rate > 0) state.settings.valetFee = rate;
       }
 
+      const prevTicketsById = {};
+      (state.tickets || []).forEach((t) => {
+        if (t?.id) prevTicketsById[t.id] = t;
+      });
+
       if (Array.isArray(ticketsRes.data)) {
-        state.tickets = ticketsRes.data.map((t) => Mappers.ticketFromDb(t, profilesByEmail));
+        state.tickets = ticketsRes.data.map((t) => Mappers.ticketFromDb(t, profilesByEmail, prevTicketsById));
         if (ticketsRes.data[0]?.hourly_rate) {
           state.settings.hourlyRate = Number(ticketsRes.data[0].hourly_rate);
         }
@@ -471,9 +604,37 @@ const ParveStore = (() => {
 
       if (Array.isArray(settingsRes.data) && settingsRes.data[0]) {
         const s = settingsRes.data[0];
-        if (s.valet_fee) state.settings.valetFee = Number(s.valet_fee);
-        if (s.hourly_rate) state.settings.hourlyRate = Number(s.hourly_rate);
+        if (s.valet_fee != null) state.settings.valetFee = Number(s.valet_fee);
+        if (s.hourly_rate != null) state.settings.hourlyRate = Number(s.hourly_rate);
+        if (s.default_duration_minutes != null) {
+          state.settings.defaultDurationMinutes = Number(s.default_duration_minutes);
+        }
+        if (s.warning_threshold_minutes != null) {
+          state.settings.warningThresholdMinutes = Number(s.warning_threshold_minutes);
+        }
+        if (s.extension_step_minutes != null) {
+          state.settings.extensionStepMinutes = Number(s.extension_step_minutes);
+        }
+        if (s.extension_fee != null) state.settings.extensionFee = Number(s.extension_fee);
+        if (s.overtime_hourly_rate != null) {
+          state.settings.overtimeHourlyRate = Number(s.overtime_hourly_rate);
+        }
       }
+
+      if (hasCompletedInitialPull) {
+        state.tickets.forEach((nextT) => {
+          const prevT = prevTicketsById[nextT.id];
+          if (prevT && nextT.extendedMinutes > prevT.extendedMinutes) {
+            const added = nextT.extendedMinutes - prevT.extendedMinutes;
+            notifyTimeEvent({
+              type: "extended",
+              ticket: nextT,
+              addedMinutes: added,
+            });
+          }
+        });
+      }
+      hasCompletedInitialPull = true;
 
       if (Array.isArray(officersRes.data) && officersRes.data.length > 0) {
         state.officers = officersRes.data.map((o) => ({
@@ -583,18 +744,61 @@ const ParveStore = (() => {
   }
 
   async function updateSettingsRemote(settings) {
-    if (!supabaseClient) return;
+    if (!supabaseClient) return { ok: true, localOnly: true };
     const T = getTables();
     const rateText = formatRupiah(settings.valetFee);
     for (const m of state.malls) {
       m.valetRate = rateText;
       await supabaseClient.from(T.MALLS).update({ valet_rate: rateText }).eq("id", m.id);
     }
-    await supabaseClient.from(T.SETTINGS).upsert({
+    const fullPayload = {
       id: 1,
       valet_fee: Number(settings.valetFee),
       hourly_rate: Number(settings.hourlyRate),
-    });
+      default_duration_minutes: Number(settings.defaultDurationMinutes || 120),
+      warning_threshold_minutes: Number(settings.warningThresholdMinutes || 15),
+      extension_step_minutes: Number(settings.extensionStepMinutes || 30),
+      extension_fee: Number(settings.extensionFee ?? 15000),
+      overtime_hourly_rate: Number(settings.overtimeHourlyRate ?? 20000),
+    };
+    const res = await supabaseClient.from(T.SETTINGS).upsert(fullPayload);
+    if (res.error) {
+      const baseRes = await supabaseClient.from(T.SETTINGS).upsert({
+        id: 1,
+        valet_fee: Number(settings.valetFee),
+        hourly_rate: Number(settings.hourlyRate),
+      });
+      return { ok: !baseRes.error, partial: true, message: res.error.message };
+    }
+    return { ok: true };
+  }
+
+  async function extendTicketTimeRemote(ticket, expiresAtIso) {
+    localTicketExtensions[ticket.id] = {
+      bookedDurationMinutes: ticket.bookedDurationMinutes ?? null,
+      extendedMinutes: ticket.extendedMinutes,
+      extensionCount: ticket.extensionCount,
+      lastExtendedAt: ticket.lastExtendedAt,
+      extensionHistory: ticket.extensionHistory,
+      expiresAtMs: ticket.expiresAtMs ?? null,
+    };
+    if (!supabaseClient) return { ok: true, localOnly: true };
+    const res = await supabaseClient
+      .from(getTables().TICKETS)
+      .update({
+        booked_duration_minutes:
+          ticket.bookedDurationMinutes ?? Number(state.settings.defaultDurationMinutes || 120),
+        extended_minutes: Number(ticket.extendedMinutes || 0),
+        extension_count: Number(ticket.extensionCount || 0),
+        last_extended_at: ticket.lastExtendedAt,
+        expires_at: expiresAtIso,
+        extension_history: ticket.extensionHistory || [],
+      })
+      .eq("id", ticket.id);
+    if (res.error) {
+      return { ok: false, localOnly: true, message: res.error.message };
+    }
+    return { ok: true };
   }
 
   async function addOfficerRemote(officer) {
@@ -639,8 +843,68 @@ const ParveStore = (() => {
   }
 
   function formatStopwatch(secs) {
+    const s = Math.max(0, Math.floor(secs || 0));
     const pad = (v) => String(Math.floor(v)).padStart(2, "0");
-    return `${pad(secs / 3600)}:${pad((secs % 3600) / 60)}:${pad(secs % 60)}`;
+    return `${pad(s / 3600)}:${pad((s % 3600) / 60)}:${pad(s % 60)}`;
+  }
+
+  function getTicketTimeInfo(t) {
+    const defaultMinutes = Math.max(1, Number(state.settings.defaultDurationMinutes || 120));
+    const warningMinutes = Math.max(1, Number(state.settings.warningThresholdMinutes || 15));
+    const extendedMinutes = Math.max(0, Number(t.extendedMinutes || 0));
+    const hasCustomBooked = t.bookedDurationMinutes != null && Number(t.bookedDurationMinutes) > 0;
+
+    let baseMinutes = hasCustomBooked ? Number(t.bookedDurationMinutes) : defaultMinutes;
+    let totalAllowedMinutes = Math.max(1, baseMinutes + extendedMinutes);
+    let expiresAtMs = t.parkingStartedAt + totalAllowedMinutes * 60 * 1000;
+
+    if (!hasCustomBooked && extendedMinutes === 0 && t.expiresAtMs && !isNaN(t.expiresAtMs)) {
+      expiresAtMs = t.expiresAtMs;
+      totalAllowedMinutes = Math.max(1, Math.round((expiresAtMs - t.parkingStartedAt) / 60000));
+    }
+
+    const elapsedSeconds = getElapsedSeconds(t);
+    const totalAllowedSeconds = totalAllowedMinutes * 60;
+    const remainingSeconds = t.isActive
+      ? Math.floor((expiresAtMs - Date.now()) / 1000)
+      : totalAllowedSeconds - elapsedSeconds;
+    const warningSeconds = warningMinutes * 60;
+
+    let timeState = "safe";
+    let label = "Waktu Aman";
+    let badgeClass = "badge-green";
+    let alertText = "";
+
+    if (!t.isActive) {
+      timeState = "completed";
+      label = "Selesai";
+      badgeClass = "badge-muted";
+    } else if (remainingSeconds <= 0) {
+      timeState = "expired";
+      label = "Masuk Akumulasi";
+      badgeClass = "badge-danger";
+      alertText = "";
+    } else if (remainingSeconds <= warningSeconds) {
+      timeState = "expiring";
+      label = "Mulai Expired";
+      badgeClass = "badge-warn";
+      alertText = `Mulai Expired (${formatStopwatch(remainingSeconds)})`;
+    }
+
+    return {
+      baseMinutes,
+      extendedMinutes,
+      extensionCount: Number(t.extensionCount || 0),
+      totalAllowedMinutes,
+      expiresAtMs,
+      expiresTimeText: formatTimeDot(new Date(expiresAtMs)),
+      elapsedSeconds,
+      remainingSeconds,
+      timeState,
+      label,
+      badgeClass,
+      alertText,
+    };
   }
 
   function getAccumulatedHours(t) {
@@ -648,8 +912,46 @@ const ParveStore = (() => {
     return secs <= 0 ? 1 : Math.max(1, Math.ceil(secs / 3600));
   }
 
+  function getTicketFeeBreakdown(t) {
+    const info = getTicketTimeInfo(t);
+    const hourlyRate = Number(t.hourlyRate || state.settings.hourlyRate || 5000);
+    const overtimeHourlyRate = Number(
+      t.overtimeHourlyRate ?? state.settings.overtimeHourlyRate ?? 20000
+    );
+    const totalAllowedSeconds = info.totalAllowedMinutes * 60;
+    const elapsedSeconds = info.elapsedSeconds;
+    const withinLimitSeconds = Math.min(elapsedSeconds, totalAllowedSeconds);
+    const baseHours = withinLimitSeconds <= 0 ? 1 : Math.max(1, Math.ceil(withinLimitSeconds / 3600));
+    const baseFee = baseHours * hourlyRate;
+
+    const overtimeSeconds = t.isActive
+      ? Math.max(0, -info.remainingSeconds)
+      : Math.max(0, elapsedSeconds - totalAllowedSeconds);
+    const overtimeHours = overtimeSeconds > 0 ? Math.max(1, Math.ceil(overtimeSeconds / 3600)) : 0;
+    const overtimeFee = overtimeHours * overtimeHourlyRate;
+
+    const extensionCount = info.extensionCount;
+    const historyFee = (t.extensionHistory || []).reduce((sum, h) => sum + Number(h.fee || 0), 0);
+    const extensionFeeTotal =
+      historyFee > 0 ? historyFee : extensionCount * Number(state.settings.extensionFee ?? 15000);
+
+    return {
+      hourlyRate,
+      overtimeHourlyRate,
+      baseHours,
+      baseFee,
+      overtimeSeconds,
+      overtimeHours,
+      overtimeFee,
+      extensionCount,
+      extensionFeeTotal,
+      totalParkingFee: baseFee + overtimeFee,
+      grandTotalWithExtension: baseFee + overtimeFee + extensionFeeTotal,
+    };
+  }
+
   function getParkingFee(t) {
-    return getAccumulatedHours(t) * (t.hourlyRate || state.settings.hourlyRate);
+    return getTicketFeeBreakdown(t).totalParkingFee;
   }
 
   function getOccupiedSlots(mall) {
@@ -698,6 +1000,8 @@ const ParveStore = (() => {
     formatIndonesianDateTime,
     getElapsedSeconds,
     formatStopwatch,
+    getTicketTimeInfo,
+    getTicketFeeBreakdown,
     getAccumulatedHours,
     getParkingFee,
     getOccupiedSlots,
@@ -714,11 +1018,13 @@ const ParveStore = (() => {
     getConnectionStatus: () => connectionStatus,
     updateTicketStatusRemote,
     completeTicketRemote,
+    extendTicketTimeRemote,
     updateMallSlotRemote,
     topUpWalletRemote,
     updateSettingsRemote,
     addOfficerRemote,
     deleteOfficerRemote,
     onStatusChange,
+    onTimeEvent,
   };
 })();

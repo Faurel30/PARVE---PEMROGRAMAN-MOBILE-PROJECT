@@ -17,17 +17,44 @@
 -- - Mengisi data awal 5 Mall Resmi jika tabel malls masih kosong
 -- ============================================================================
 
--- 1. Tabel Bantu Pengaturan Tarif Global (Opsional untuk Admin Web)
+-- 1. Tabel Bantu Pengaturan Tarif & Batas Waktu Global (Opsional untuk Admin Web)
 CREATE TABLE IF NOT EXISTS public.app_settings (
   id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
   valet_fee INTEGER NOT NULL DEFAULT 35000,
   hourly_rate INTEGER NOT NULL DEFAULT 5000,
+  default_duration_minutes INTEGER NOT NULL DEFAULT 120,
+  warning_threshold_minutes INTEGER NOT NULL DEFAULT 15,
+  extension_step_minutes INTEGER NOT NULL DEFAULT 30,
+  extension_fee INTEGER NOT NULL DEFAULT 15000,
+  overtime_hourly_rate INTEGER NOT NULL DEFAULT 20000,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-INSERT INTO public.app_settings (id, valet_fee, hourly_rate)
-VALUES (1, 35000, 5000)
+ALTER TABLE public.app_settings
+  ADD COLUMN IF NOT EXISTS default_duration_minutes INTEGER NOT NULL DEFAULT 120,
+  ADD COLUMN IF NOT EXISTS warning_threshold_minutes INTEGER NOT NULL DEFAULT 15,
+  ADD COLUMN IF NOT EXISTS extension_step_minutes INTEGER NOT NULL DEFAULT 30,
+  ADD COLUMN IF NOT EXISTS extension_fee INTEGER NOT NULL DEFAULT 15000,
+  ADD COLUMN IF NOT EXISTS overtime_hourly_rate INTEGER NOT NULL DEFAULT 20000;
+
+ALTER TABLE public.app_settings
+  ALTER COLUMN extension_fee SET DEFAULT 15000;
+
+INSERT INTO public.app_settings (
+  id, valet_fee, hourly_rate, default_duration_minutes, warning_threshold_minutes, extension_step_minutes, extension_fee, overtime_hourly_rate
+)
+VALUES (1, 35000, 5000, 120, 15, 30, 15000, 20000)
 ON CONFLICT (id) DO NOTHING;
+
+-- 1b. Kolom Waktu Parkir & Tambah Waktu User pada public.tickets
+ALTER TABLE public.tickets
+  ADD COLUMN IF NOT EXISTS booked_duration_minutes INTEGER,
+  ADD COLUMN IF NOT EXISTS extended_minutes INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS extension_count INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS last_extended_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS extension_history JSONB NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS overtime_hourly_rate INTEGER;
 
 -- 2. Tabel Bantu Daftar Petugas Valet (Opsional untuk Admin Web)
 CREATE TABLE IF NOT EXISTS public.valet_officers (

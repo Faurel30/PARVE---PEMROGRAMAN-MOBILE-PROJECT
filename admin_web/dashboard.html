@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dashboard Admin — PARVE</title>
-  <link rel="stylesheet" href="css/theme.css?v=13" />
-  <link rel="stylesheet" href="css/dashboard.css?v=13" />
+  <link rel="stylesheet" href="css/theme.css?v=17" />
+  <link rel="stylesheet" href="css/dashboard.css?v=17" />
 </head>
 <body>
   <input type="radio" name="parve_nav" id="nav-overview" class="nav-radio" data-section="overview" checked />
@@ -136,8 +136,8 @@
                     <th>Pelanggan &amp; Kendaraan</th>
                     <th>Lokasi &amp; Slot</th>
                     <th>Petugas</th>
-                    <th>Durasi &amp; Biaya Parkir</th>
-                    <th>Status</th>
+                    <th>Durasi Parkir</th>
+                    <th>Status &amp; Total Biaya</th>
                     <th>Aksi</th>
                   </tr>
                 </thead>
@@ -242,20 +242,52 @@
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h3>Pengaturan Tarif Layanan</h3>
-                  <p class="muted-text">Berlaku langsung untuk perhitungan tiket baru &amp; berjalan.</p>
+                  <h3>Pengaturan Tarif &amp; Batas Waktu</h3>
+                  <p class="muted-text">Berlaku langsung untuk perhitungan biaya, batas waktu user, &amp; peringatan expired.</p>
                 </div>
               </div>
               <form id="tariffForm" class="stack-form">
-                <div class="form-group">
-                  <label for="inputValetFee">Biaya Layanan Valet (Rp)</label>
-                  <input type="number" id="inputValetFee" min="0" step="1000" required />
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="inputValetFee">Biaya Layanan Valet (Rp)</label>
+                    <input type="number" id="inputValetFee" min="0" step="1000" required />
+                  </div>
+                  <div class="form-group">
+                    <label for="inputHourlyRate">Tarif Parkir Gedung per Jam (Rp)</label>
+                    <input type="number" id="inputHourlyRate" min="0" step="1000" required />
+                  </div>
                 </div>
-                <div class="form-group">
-                  <label for="inputHourlyRate">Tarif Parkir Gedung per Jam (Rp)</label>
-                  <input type="number" id="inputHourlyRate" min="0" step="1000" required />
+
+                <div class="settings-subhead">Batas Waktu Parkir &amp; Tambah Waktu User</div>
+
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="inputDefaultDurationMinutes">Batas Waktu Awal (Menit)</label>
+                    <input type="number" id="inputDefaultDurationMinutes" min="10" step="5" value="120" required />
+                  </div>
+                  <div class="form-group">
+                    <label for="inputWarningMinutes">Mulai Expired Sebelum Habis (Menit)</label>
+                    <input type="number" id="inputWarningMinutes" min="1" step="1" value="15" required />
+                  </div>
                 </div>
-                <button type="submit" class="btn btn-gold">Simpan Pengaturan Tarif</button>
+
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="inputExtensionStepMinutes">Durasi Extend Waktu (Menit)</label>
+                    <input type="number" id="inputExtensionStepMinutes" min="5" step="5" value="30" required />
+                  </div>
+                  <div class="form-group">
+                    <label for="inputExtensionFee">Biaya Extend Waktu (Rp)</label>
+                    <input type="number" id="inputExtensionFee" min="0" step="1000" value="15000" required />
+                  </div>
+                </div>
+
+                <div class="form-group">
+                  <label for="inputOvertimeHourlyRate">Biaya Akumulasi per Jam Jika Habis Waktu (Rp)</label>
+                  <input type="number" id="inputOvertimeHourlyRate" min="0" step="1000" value="20000" required />
+                </div>
+
+                <button type="submit" class="btn btn-gold">Simpan Pengaturan Tarif &amp; Waktu</button>
               </form>
             </div>
 
@@ -274,6 +306,56 @@
               </form>
 
               <div id="officersList" class="officers-list"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header wrap">
+              <div>
+                <h3>Pantauan Waktu Parkir &amp; Tambah Waktu User</h3>
+                <p class="muted-text">
+                  Pantau sisa waktu parkir pelanggan, biaya akumulasi per jam bila waktu habis tanpa extend, serta riwayat extend waktu user.
+                </p>
+              </div>
+              <div class="toolbar">
+                <select id="filterUserTimeStatus" class="input-select">
+                  <option value="active">Tiket Aktif Saja</option>
+                  <option value="alert">Mulai Expired / Habis Waktu</option>
+                  <option value="extended">Pernah Tambah Waktu</option>
+                  <option value="all">Semua Tiket</option>
+                </select>
+                <span id="userTimeSummaryPill" class="gold-pill">0 Aktif</span>
+              </div>
+            </div>
+
+            <div id="userTimeSummaryCards" class="kpi-grid kpi-3" style="margin-bottom: 16px;"></div>
+
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Pelanggan &amp; Tiket</th>
+                    <th>Waktu Masuk &amp; Batas</th>
+                    <th>Durasi &amp; Sisa Waktu</th>
+                    <th>Tambah Waktu User</th>
+                    <th>Status Waktu</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="userTimeTableBody"></tbody>
+              </table>
+            </div>
+
+            <hr class="divider" />
+
+            <div>
+              <div class="card-header" style="margin-bottom: 10px;">
+                <div>
+                  <h3>Riwayat Tambah Waktu User</h3>
+                  <p class="muted-text">Catatan terbaru saat user (atau admin) menambahkan durasi parkir.</p>
+                </div>
+              </div>
+              <div id="userExtensionLogList" class="extension-log-list"></div>
             </div>
           </div>
         </section>
@@ -368,8 +450,8 @@
 
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="js/supabase-config.js?v=14"></script>
-  <script src="js/store.js?v=14"></script>
-  <script src="js/dashboard.js?v=14"></script>
+  <script src="js/supabase-config.js?v=17"></script>
+  <script src="js/store.js?v=17"></script>
+  <script src="js/dashboard.js?v=17"></script>
 </body>
 </html>
