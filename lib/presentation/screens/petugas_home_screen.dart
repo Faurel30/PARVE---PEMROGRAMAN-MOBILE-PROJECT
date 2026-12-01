@@ -25,6 +25,7 @@ class PetugasHomeScreen extends StatefulWidget {
 
 class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
   int _currentTab = 0; // 0: Kendaraan, 1: Slot Parkir, 2: Notifikasi
+  String? _vehicleInitialFilter;
   late Officer _currentOfficer;
 
   List<ValetVehicle> _vehicles = SupabaseService.instance.currentVehicles;
@@ -33,6 +34,11 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
 
   StreamSubscription<List<ValetVehicle>>? _vehicleSubscription;
   StreamSubscription<List<OfficerNotification>>? _notifSubscription;
+  Timer? _expiryMonitorTimer;
+
+  final Set<String> _notifiedExpiringSoon = {};
+  final Set<String> _notifiedExpired = {};
+  bool _isBannerDismissed = false;
 
   @override
   void initState() {
@@ -47,6 +53,7 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
         setState(() {
           _vehicles = List.from(vehicles);
         });
+        _checkExpiringVehicles(showSnackBar: false);
       }
     });
 
@@ -59,14 +66,148 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
       }
     });
 
+    _expiryMonitorTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      _checkExpiringVehicles(showSnackBar: true);
+    });
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _checkExpiringVehicles(showSnackBar: true);
+      }
+    });
+
     SupabaseService.instance.fetchAndSyncTickets();
   }
 
   @override
   void dispose() {
+    _expiryMonitorTimer?.cancel();
     _vehicleSubscription?.cancel();
     _notifSubscription?.cancel();
     super.dispose();
+  }
+
+  List<ValetVehicle> get _expiringVehicles {
+    final now = DateTime.now();
+    return _vehicles.where((v) {
+      if (v.status != ValetVehicleStatus.terparkir) return false;
+      return v.isExpiringSoon(now) || v.isExpired(now);
+    }).toList();
+  }
+
+  void _checkExpiringVehicles({required bool showSnackBar}) {
+    final now = DateTime.now();
+    bool hasAnyExpiring = false;
+
+    for (final v in _vehicles) {
+      if (v.status != ValetVehicleStatus.terparkir) continue;
+      final remaining = v.remainingDuration(now);
+      if (remaining == null) continue;
+
+      if (remaining <= Duration.zero) {
+        hasAnyExpiring = true;
+        if (!_notifiedExpired.contains(v.ticketNumber)) {
+          _notifiedExpired.add(v.ticketNumber);
+          _isBannerDismissed = false;
+          final notif = OfficerNotification.parkingExpiring(
+            vehicle: v,
+            remaining: remaining,
+          );
+          SupabaseService.instance.addNotification(notif);
+          if (showSnackBar && mounted) {
+            _showExpiringSnackBar(v, remaining, isExpired: true);
+          }
+        }
+      } else if (remaining <=
+          const Duration(minutes: ValetVehicle.expiringWarningMinutes)) {
+        _notifiedExpired.remove(v.ticketNumber);
+        hasAnyExpiring = true;
+        if (!_notifiedExpiringSoon.contains(v.ticketNumber)) {
+          _notifiedExpiringSoon.add(v.ticketNumber);
+          _isBannerDismissed = false;
+          final notif = OfficerNotification.parkingExpiring(
+            vehicle: v,
+            remaining: remaining,
+          );
+          SupabaseService.instance.addNotification(notif);
+          if (showSnackBar && mounted) {
+            _showExpiringSnackBar(v, remaining, isExpired: false);
+          }
+        }
+      } else {
+        _notifiedExpired.remove(v.ticketNumber);
+        _notifiedExpiringSoon.remove(v.ticketNumber);
+      }
+    }
+
+    if (hasAnyExpiring && mounted) {
+      setState(() {});
+    }
+  }
+
+  void _showExpiringSnackBar(
+    ValetVehicle vehicle,
+    Duration remaining, {
+    required bool isExpired,
+  }) {
+    final mins = remaining.inMinutes.clamp(0, 999);
+    final message = isExpired
+        ? 'Waktu parkir ${vehicle.plateNumber} (Slot ${vehicle.slot}) telah habis!'
+        : 'Waktu parkir ${vehicle.plateNumber} (Slot ${vehicle.slot}) hampir habis (${mins == 0 ? '< 1' : mins} mnt lagi)';
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+        content: Row(
+          children: [
+            Icon(
+              isExpired
+                  ? Icons.timer_off_outlined
+                  : Icons.warning_amber_rounded,
+              color: isExpired
+                  ? const Color(0xFFEF4444)
+                  : const Color(0xFFF59E0B),
+              size: 18,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                message,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 12.5,
+                ),
+              ),
+            ),
+          ],
+        ),
+        backgroundColor: const Color(0xFF231D12),
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.all(14),
+        duration: const Duration(seconds: 6),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(
+            color: isExpired
+                ? const Color(0xFFEF4444)
+                : const Color(0xFFF59E0B),
+          ),
+        ),
+        action: SnackBarAction(
+          label: 'Lihat',
+          textColor: AppColors.goldPrimary,
+          onPressed: () {
+            setState(() {
+              _vehicleInitialFilter = 'Terparkir';
+              _currentTab = 0;
+            });
+          },
+        ),
+      ),
+    );
   }
 
   void _onAddNewVehicle(ValetVehicle newVehicle, OfficerNotification newNotif) {
@@ -382,8 +523,10 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
       }
     });
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
         content: Text(
           'Personel aktif: ${_currentOfficer.name} (${_currentOfficer.location})',
           style: const TextStyle(color: AppColors.textPrimary, fontSize: 13),
@@ -401,6 +544,8 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
         return VehicleListScreen(
           officer: _currentOfficer,
           vehicles: _vehicles,
+          initialFilter: _vehicleInitialFilter,
+          unreadNotifications: _notifications.length,
           onAddNewVehicle: _onAddNewVehicle,
           onUpdateVehicle: _onUpdateVehicle,
           onOpenNotifications: _switchToNotifications,
@@ -427,6 +572,103 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
     }
   }
 
+  Widget _buildExpiringAlertBanner() {
+    final expiring = _expiringVehicles;
+    if (expiring.isEmpty || _isBannerDismissed) {
+      return const SizedBox.shrink();
+    }
+
+    final first = expiring.first;
+    final remaining = first.remainingDuration() ?? Duration.zero;
+    final hasExpired = expiring.any((v) => v.isExpired());
+    final accentColor =
+        hasExpired ? const Color(0xFFEF4444) : const Color(0xFFF59E0B);
+    final bgColor =
+        hasExpired ? const Color(0xFF2B1215) : const Color(0xFF2B200E);
+    final borderColor =
+        hasExpired ? const Color(0xFF5C1E24) : const Color(0xFF664714);
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor, width: 1),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            hasExpired
+                ? Icons.timer_off_outlined
+                : Icons.warning_amber_rounded,
+            color: accentColor,
+            size: 20,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  hasExpired
+                      ? 'Waktu Parkir Habis (${expiring.length} kendaraan)'
+                      : 'Waktu Parkir Mau Habis (${expiring.length} kendaraan)',
+                  style: TextStyle(
+                    color: accentColor,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  first.overtimeFee() > 0
+                      ? '${first.plateNumber} · Slot ${first.slot} · ${ValetVehicle.formatCountdown(remaining)} · Akumulasi +${ValetVehicle.formatRupiah(first.overtimeFee())}'
+                      : '${first.plateNumber} · Slot ${first.slot} · ${ValetVehicle.formatCountdown(remaining)}',
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: () {
+              setState(() {
+                _vehicleInitialFilter = 'Terparkir';
+                _currentTab = 0;
+              });
+            },
+            style: TextButton.styleFrom(
+              foregroundColor: accentColor,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text(
+              'Lihat',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+            ),
+          ),
+          InkWell(
+            onTap: () => setState(() => _isBannerDismissed = true),
+            borderRadius: BorderRadius.circular(6),
+            child: const Padding(
+              padding: EdgeInsets.all(4),
+              child: Icon(
+                Icons.close_rounded,
+                size: 16,
+                color: AppColors.textMuted,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -435,7 +677,12 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 640),
-            child: _buildBody(),
+            child: Column(
+              children: [
+                _buildExpiringAlertBanner(),
+                Expanded(child: _buildBody()),
+              ],
+            ),
           ),
         ),
       ),

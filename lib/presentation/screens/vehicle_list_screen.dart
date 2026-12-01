@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/models/ticket_data.dart';
@@ -13,6 +14,8 @@ class VehicleListScreen extends StatefulWidget {
   final VoidCallback onOpenNotifications;
   final VoidCallback onSwitchOfficer;
   final Future<void> Function()? onRefreshSupabase;
+  final String? initialFilter;
+  final int unreadNotifications;
 
   const VehicleListScreen({
     super.key,
@@ -23,6 +26,8 @@ class VehicleListScreen extends StatefulWidget {
     required this.onOpenNotifications,
     required this.onSwitchOfficer,
     this.onRefreshSupabase,
+    this.initialFilter,
+    this.unreadNotifications = 1,
   });
 
   @override
@@ -35,6 +40,7 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
   String _searchQuery = '';
   bool _isRefreshing = false;
   final TextEditingController _searchController = TextEditingController();
+  Timer? _countdownTimer;
 
   final List<String> _filters = [
     'Semua',
@@ -50,7 +56,38 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
       ];
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.initialFilter != null) {
+      _selectedFilter = widget.initialFilter!;
+    }
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final hasActiveTimer = widget.vehicles.any(
+        (v) =>
+            v.status == ValetVehicleStatus.terparkir &&
+            v.parkingStartedAt != null,
+      );
+      if (hasActiveTimer) {
+        setState(() {});
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant VehicleListScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialFilter != null &&
+        widget.initialFilter != oldWidget.initialFilter) {
+      setState(() {
+        _selectedFilter = widget.initialFilter!;
+      });
+    }
+  }
+
+  @override
   void dispose() {
+    _countdownTimer?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -468,6 +505,7 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                     statusText: 'Terparkir aman',
                     officerName: widget.officer.name,
                     keyLocker: 'Loker $selectedSlot',
+                    parkingStartedAt: vehicle.parkingStartedAt ?? DateTime.now(),
                     note:
                         'Terparkir aman di Slot $selectedSlot (${vehicle.locationName}) oleh Petugas ${widget.officer.name}.',
                   );
@@ -552,6 +590,52 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                 ],
               ),
             ),
+            if (vehicle.overtimeFee() > 0) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF2B1215),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFF5C1E24)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Akumulasi Parkir (${vehicle.overtimeHours()} jam)',
+                          style: const TextStyle(
+                            color: Color(0xFFEF4444),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          ValetVehicle.formatRupiah(vehicle.overtimeFee()),
+                          style: const TextStyle(
+                            color: Color(0xFFEF4444),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    const Text(
+                      'User tidak extend (Rp 15.000/jam) · Tarif parkir Rp 20.000/jam',
+                      style: TextStyle(
+                        color: Color(0xFFFCA5A5),
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             const Text(
               'Cocokkan kode tiket di layar aplikasi pelanggan dengan data di atas, lalu serahkan kunci kendaraan secara langsung tanpa perlu scan barcode.',
@@ -727,7 +811,33 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                   _buildDetailRow('Waktu Masuk', vehicle.entryTime),
                   if (vehicle.exitTime != null)
                     _buildDetailRow('Waktu Selesai', vehicle.exitTime!),
+                  if (vehicle.status == ValetVehicleStatus.terparkir &&
+                      vehicle.parkingStartedAt != null) ...[
+                    const SizedBox(height: 8),
+                    StreamBuilder<int>(
+                      stream: Stream.periodic(
+                        const Duration(seconds: 1),
+                        (i) => i,
+                      ),
+                      builder: (context, _) =>
+                          _buildParkingTimerBanner(vehicle),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   _buildDetailRow('Status Pembayaran', vehicle.paymentStatus),
+                  _buildDetailRow(
+                    'Tarif Extend',
+                    '${ValetVehicle.formatRupiah(ValetVehicle.extendHourlyRate)} / jam',
+                  ),
+                  _buildDetailRow(
+                    'Tarif Parkir (Lewat Batas)',
+                    '${ValetVehicle.formatRupiah(ValetVehicle.overtimeHourlyRate)} / jam',
+                  ),
+                  if (vehicle.overtimeFee() > 0)
+                    _buildDetailRow(
+                      'Akumulasi Biaya (${vehicle.overtimeHours()} jam)',
+                      ValetVehicle.formatRupiah(vehicle.overtimeFee()),
+                    ),
                   _buildDetailRow(
                     'Petugas Penanggung Jawab',
                     vehicle.officerName,
@@ -760,6 +870,49 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                         ),
                       ] else if (vehicle.status ==
                           ValetVehicleStatus.terparkir) ...[
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: vehicle.isExpired()
+                                ? const Color(0xFFF59E0B)
+                                : const Color(0xFFEF4444),
+                            side: BorderSide(
+                              color: vehicle.isExpired()
+                                  ? const Color(0xFF664714)
+                                  : const Color(0xFF5C1E24),
+                            ),
+                            backgroundColor: vehicle.isExpired()
+                                ? const Color(0xFF2B200E)
+                                : const Color(0xFF2B1215),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 13,
+                            ),
+                          ),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            if (vehicle.isExpired()) {
+                              _resetParkingTimer(vehicle);
+                            } else {
+                              _simulateParkingExpired(vehicle);
+                            }
+                          },
+                          icon: Icon(
+                            vehicle.isExpired()
+                                ? Icons.restart_alt_rounded
+                                : Icons.timer_off_outlined,
+                            size: 16,
+                          ),
+                          label: Text(
+                            vehicle.isExpired()
+                                ? 'Reset Timer'
+                                : 'Simulasi Habis',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: ElevatedButton(
                             style: ElevatedButton.styleFrom(
@@ -949,7 +1102,9 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
         children: [
           ParveHeader(
             officer: widget.officer,
-            unreadNotifications: _countMauDiambil + _countAkanDatang,
+            unreadNotifications: widget.unreadNotifications > 0
+                ? widget.unreadNotifications
+                : (_countMauDiambil + _countAkanDatang),
             onNotificationTap: widget.onOpenNotifications,
             onSwitchOfficer: widget.onSwitchOfficer,
           ),
@@ -1367,6 +1522,260 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
     );
   }
 
+  void _simulateParkingExpired(ValetVehicle vehicle) {
+    final expiredStart = DateTime.now().subtract(
+      Duration(minutes: vehicle.parkingDurationMinutes, seconds: 5),
+    );
+    final updated = vehicle.copyWith(
+      parkingStartedAt: expiredStart,
+    );
+    widget.onUpdateVehicle?.call(updated, null);
+    if (mounted) {
+      _showExpiredSimulationDialog(updated);
+    }
+  }
+
+  void _resetParkingTimer(ValetVehicle vehicle) {
+    final updated = vehicle.copyWith(
+      parkingStartedAt: DateTime.now(),
+    );
+    widget.onUpdateVehicle?.call(updated, null);
+  }
+
+  void _deliverToLobby(ValetVehicle vehicle) {
+    final updated = vehicle.copyWith(
+      status: ValetVehicleStatus.mauDiambil,
+      statusText: 'Siap di lobi',
+      officerName: widget.officer.name,
+      note: 'Mobil sedang diantar petugas ke ${vehicle.pickupLobby}.',
+    );
+    final notif = OfficerNotification.fromVehicleStatus(
+      vehicle: updated,
+      status: ValetVehicleStatus.mauDiambil,
+    );
+    widget.onUpdateVehicle?.call(updated, notif);
+  }
+
+  void _showExpiredSimulationDialog(ValetVehicle vehicle) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: Color(0xFF5C1E24)),
+        ),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: const Color(0xFF2B1215),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFF5C1E24)),
+              ),
+              child: const Icon(
+                Icons.timer_off_outlined,
+                color: Color(0xFFEF4444),
+                size: 20,
+              ),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Text(
+                'Waktu Parkir Habis',
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Simulasi waktu parkir habis aktif untuk ${vehicle.plateNumber} (Slot ${vehicle.slot}).',
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 13,
+                height: 1.45,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFF2B1215),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFF5C1E24)),
+              ),
+              child: Text(
+                'Karena waktu habis dan user tidak extend (${ValetVehicle.formatRupiah(ValetVehicle.extendHourlyRate)}/jam), kendaraan masuk ke akumulasi biaya parkir ${ValetVehicle.formatRupiah(ValetVehicle.overtimeHourlyRate)}/jam. Akumulasi saat ini: ${ValetVehicle.formatRupiah(vehicle.overtimeFee())} (${vehicle.overtimeHours()} jam).',
+                style: const TextStyle(
+                  color: Color(0xFFFCA5A5),
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  height: 1.4,
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _resetParkingTimer(vehicle);
+            },
+            child: const Text(
+              'Reset Timer',
+              style: TextStyle(
+                color: Color(0xFFF59E0B),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text(
+              'Tutup',
+              style: TextStyle(color: AppColors.textMuted),
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF38BDF8),
+              foregroundColor: Colors.black,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            onPressed: () {
+              Navigator.pop(ctx);
+              _deliverToLobby(vehicle);
+            },
+            child: const Text(
+              'Antar ke Lobi',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildParkingTimerBanner(ValetVehicle vehicle) {
+    final remaining = vehicle.remainingDuration() ?? Duration.zero;
+    final isExpired = remaining <= Duration.zero;
+    final isExpiringSoon = !isExpired &&
+        remaining <=
+            const Duration(minutes: ValetVehicle.expiringWarningMinutes);
+
+    final Color accentColor;
+    final Color bgColor;
+    final Color borderColor;
+    final String label;
+    final IconData icon;
+
+    if (isExpired) {
+      accentColor = const Color(0xFFEF4444);
+      bgColor = const Color(0xFF2B1215);
+      borderColor = const Color(0xFF5C1E24);
+      label = 'WAKTU PARKIR HABIS';
+      icon = Icons.timer_off_outlined;
+    } else if (isExpiringSoon) {
+      accentColor = const Color(0xFFF59E0B);
+      bgColor = const Color(0xFF2B200E);
+      borderColor = const Color(0xFF664714);
+      label = 'WAKTU MAU HABIS';
+      icon = Icons.warning_amber_rounded;
+    } else {
+      accentColor = AppColors.successGreen;
+      bgColor = AppColors.successGreenDark;
+      borderColor = AppColors.successGreenBorder;
+      label = 'SISA WAKTU PARKIR';
+      icon = Icons.timer_outlined;
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: borderColor, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 15, color: accentColor),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: accentColor,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.4,
+                  ),
+                ),
+              ),
+              Text(
+                ValetVehicle.formatCountdown(remaining),
+                style: TextStyle(
+                  color: accentColor,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  fontFamily: 'monospace',
+                ),
+              ),
+            ],
+          ),
+          if (isExpired) ...[
+            const SizedBox(height: 5),
+            Container(
+              padding: const EdgeInsets.only(top: 5),
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: borderColor, width: 0.8),
+                ),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Akumulasi Parkir (${vehicle.overtimeHours()} jam · ${ValetVehicle.formatRupiah(ValetVehicle.overtimeHourlyRate)}/jam)',
+                    style: const TextStyle(
+                      color: Color(0xFFFCA5A5),
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    '+${ValetVehicle.formatRupiah(vehicle.overtimeFee())}',
+                    style: TextStyle(
+                      color: accentColor,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildVehicleCard(ValetVehicle vehicle) {
     return Material(
       color: AppColors.card,
@@ -1503,6 +1912,11 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                   ),
                 ],
               ),
+              if (vehicle.status == ValetVehicleStatus.terparkir &&
+                  vehicle.parkingStartedAt != null) ...[
+                const SizedBox(height: 10),
+                _buildParkingTimerBanner(vehicle),
+              ],
               const SizedBox(height: 10),
               const Divider(color: AppColors.divider, height: 1),
               const SizedBox(height: 9),
@@ -1511,13 +1925,18 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'Masuk: ${vehicle.entryTime} · ${vehicle.paymentStatus}',
-                    style: const TextStyle(
-                      color: AppColors.textMuted,
-                      fontSize: 11,
+                  Expanded(
+                    child: Text(
+                      'Masuk: ${vehicle.entryTime} · ${vehicle.paymentStatus}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 11,
+                      ),
                     ),
                   ),
+                  const SizedBox(width: 8),
                   if (vehicle.status == ValetVehicleStatus.akanDatang)
                     InkWell(
                       onTap: () => _showAssignSlotDialog(vehicle),
@@ -1543,41 +1962,84 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                       ),
                     )
                   else if (vehicle.status == ValetVehicleStatus.terparkir)
-                    InkWell(
-                      onTap: () {
-                        final updated = vehicle.copyWith(
-                          status: ValetVehicleStatus.mauDiambil,
-                          statusText: 'Siap di lobi',
-                          officerName: widget.officer.name,
-                          note:
-                              'Mobil sedang diantar petugas ke ${vehicle.pickupLobby}.',
-                        );
-                        final notif = OfficerNotification.fromVehicleStatus(
-                          vehicle: updated,
-                          status: ValetVehicleStatus.mauDiambil,
-                        );
-                        widget.onUpdateVehicle?.call(updated, notif);
-                      },
-                      borderRadius: BorderRadius.circular(7),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.surface,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        InkWell(
+                          onTap: () => vehicle.isExpired()
+                              ? _resetParkingTimer(vehicle)
+                              : _simulateParkingExpired(vehicle),
                           borderRadius: BorderRadius.circular(7),
-                          border: Border.all(color: AppColors.border),
-                        ),
-                        child: const Text(
-                          'Antar ke Lobi',
-                          style: TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: vehicle.isExpired()
+                                  ? const Color(0xFF2B200E)
+                                  : const Color(0xFF2B1215),
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(
+                                color: vehicle.isExpired()
+                                    ? const Color(0xFF664714)
+                                    : const Color(0xFF5C1E24),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  vehicle.isExpired()
+                                      ? Icons.restart_alt_rounded
+                                      : Icons.timer_off_outlined,
+                                  size: 12,
+                                  color: vehicle.isExpired()
+                                      ? const Color(0xFFF59E0B)
+                                      : const Color(0xFFEF4444),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  vehicle.isExpired()
+                                      ? 'Reset Timer'
+                                      : 'Simulasi Habis',
+                                  style: TextStyle(
+                                    color: vehicle.isExpired()
+                                        ? const Color(0xFFF59E0B)
+                                        : const Color(0xFFEF4444),
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
+                        const SizedBox(width: 6),
+                        InkWell(
+                          onTap: () => _deliverToLobby(vehicle),
+                          borderRadius: BorderRadius.circular(7),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.surface,
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(color: AppColors.border),
+                            ),
+                            child: const Text(
+                              'Antar ke Lobi',
+                              style: TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     )
                   else if (vehicle.status == ValetVehicleStatus.mauDiambil)
                     InkWell(
