@@ -259,9 +259,26 @@ class _PengambilanSelesaiScreenState extends State<PengambilanSelesaiScreen> {
           TicketDetailRow(label: 'Layanan valet', value: t.valetFee),
           const SizedBox(height: 11),
           TicketDetailRow(
-            label: 'Parkir ${t.parkingHours} jam × ${t.formattedHourlyRate}',
-            value: t.formattedParkingFee,
+            label:
+                'Parkir awal (${t.initialBookedHours} jam × ${t.formattedHourlyRate})',
+            value: t.formattedInitialParkingFee,
           ),
+          if (t.extendedHours > 0) ...[
+            const SizedBox(height: 11),
+            TicketDetailRow(
+              label:
+                  'Extend waktu (${t.extendedHours} jam × ${t.formattedExtendHourlyRate})',
+              value: t.formattedExtendedParkingFee,
+            ),
+          ],
+          if (t.overtimeHours > 0) ...[
+            const SizedBox(height: 11),
+            TicketDetailRow(
+              label:
+                  'Akumulasi tambahan (${t.overtimeHours} jam × ${t.formattedOvertimeHourlyRate})',
+              value: t.formattedOvertimeFee,
+            ),
+          ],
           const SizedBox(height: 11),
           TicketDetailRow(
             label: 'Total pembayaran',

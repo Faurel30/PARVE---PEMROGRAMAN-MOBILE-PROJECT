@@ -10,6 +10,7 @@ import '../widgets/midtrans_sandbox_sheet.dart';
 import '../widgets/payment_method_dropdown.dart';
 import '../widgets/ticket_card.dart';
 import '../widgets/vehicle_illustration.dart';
+import 'extend_waktu_screen.dart';
 import 'isi_saldo_screen.dart';
 import 'konfirmasi_terima_mobil_screen.dart';
 
@@ -32,15 +33,70 @@ class _AmbilKendaraanScreenState extends State<AmbilKendaraanScreen> {
   late PaymentMethodOption _selectedMethod =
       PaymentMethodOption.parveWalletOption(AuthStore.formattedWalletBalance);
   Timer? _liveTimer;
+  bool _hasShown30MinNotif = false;
+  bool _hasShownOvertimeNotif = false;
 
   @override
   void initState() {
     super.initState();
+    _ensureTimerStarted();
     _liveTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && _ticket.frozenElapsedSeconds == null) {
         setState(() {});
+        _checkTimeAlerts();
       }
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _checkTimeAlerts();
+    });
+  }
+
+  void _ensureTimerStarted() {
+    if (_ticket.parkingStartedAt == null &&
+        _ticket.frozenElapsedSeconds == null) {
+      _ticket = _ticket.copyWith(parkingStartedAt: DateTime.now());
+      AuthStore.activeTicket = _ticket;
+    }
+  }
+
+  void _checkTimeAlerts() {
+    if (!_ticket.isActive || _ticket.isPickupRequested) return;
+
+    if (_ticket.isExpiringSoon && !_hasShown30MinNotif) {
+      _hasShown30MinNotif = true;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 5),
+            content: Text(
+              'Peringatan: Waktu parkir tersisa ${_ticket.remainingShortText} (kurang dari 30 menit). Segera ambil mobil atau perpanjang waktu.',
+            ),
+            action: SnackBarAction(
+              label: 'Extend',
+              textColor: AppColors.goldButton,
+              onPressed: _openExtendWaktu,
+            ),
+          ),
+        );
+    } else if (_ticket.isOvertime && !_hasShownOvertimeNotif) {
+      _hasShownOvertimeNotif = true;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 5),
+            content: Text(
+              'Waktu parkir prabayar telah habis. Biaya akumulasi tambahan ${_ticket.formattedOvertimeFee} sedang berjalan.',
+            ),
+            action: SnackBarAction(
+              label: 'Extend',
+              textColor: AppColors.goldButton,
+              onPressed: _openExtendWaktu,
+            ),
+          ),
+        );
+    }
   }
 
   @override
@@ -50,9 +106,49 @@ class _AmbilKendaraanScreenState extends State<AmbilKendaraanScreen> {
   }
 
   void _updateTicket(ParkingTicket updated) {
-    setState(() => _ticket = updated);
-    AuthStore.activeTicket = updated;
+    setState(() {
+      _ticket = updated;
+      if (!_ticket.isExpiringSoon) _hasShown30MinNotif = false;
+      if (!_ticket.isOvertime) _hasShownOvertimeNotif = false;
+    });
+    AuthStore.upsertActiveTicket(updated);
     widget.onTicketUpdated?.call(updated);
+  }
+
+  /// Simulasi uji cepat agar mudah mengetes notif sisa 30 menit & akumulasi overtime
+  void _simulateRemaining(Duration? targetRemaining, {Duration? overtime}) {
+    if (_ticket.frozenElapsedSeconds != null) return;
+    final totalAllowed = Duration(hours: _ticket.bookedHours);
+    DateTime newStart;
+    if (overtime != null) {
+      newStart = DateTime.now().subtract(totalAllowed + overtime);
+    } else if (targetRemaining != null) {
+      final elapsed = totalAllowed - targetRemaining;
+      newStart = DateTime.now().subtract(
+        elapsed.isNegative ? Duration.zero : elapsed,
+      );
+    } else {
+      newStart = DateTime.now();
+    }
+    _hasShown30MinNotif = false;
+    _hasShownOvertimeNotif = false;
+    _updateTicket(_ticket.copyWith(parkingStartedAt: newStart));
+    _checkTimeAlerts();
+  }
+
+  Future<void> _openExtendWaktu() async {
+    final updated = await Navigator.push<ParkingTicket>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ExtendWaktuScreen(
+          ticket: _ticket,
+          onTicketUpdated: _updateTicket,
+        ),
+      ),
+    );
+    if (updated != null && mounted) {
+      _updateTicket(updated);
+    }
   }
 
   void _cycleVehicleCategory() {
@@ -79,21 +175,26 @@ class _AmbilKendaraanScreenState extends State<AmbilKendaraanScreen> {
     final remainingBalance = AuthStore.walletBalance;
     final frozenSecs = _ticket.liveElapsedSeconds;
 
+    final stepTitle = _ticket.dueAtPickupFee > 0
+        ? 'Bayar akumulasi ($paidFee via ${_selectedMethod.shortName}) & minta mobil'
+        : 'Permintaan ambil mobil (Parkir sudah lunas)';
+
     final updated = _ticket.copyWith(
       walletBalance: remainingBalance,
       parkingHours: finalHours,
       currentDuration: _ticket.liveDurationText,
       pickupTime: '$pickupHour WIB',
       frozenElapsedSeconds: frozenSecs,
-      valetPaymentMethod: _selectedMethod.title,
+      valetPaymentMethod: _ticket.dueAtPickupFee > 0
+          ? _selectedMethod.title
+          : _ticket.valetPaymentMethod,
       statusText: 'Siap di lobi',
       isActive: true,
       isPickupRequested: true,
       journeySteps: [
         ..._ticket.journeySteps,
         VehicleJourneyStep(
-          title:
-              'Permintaan ambil & bayar ($paidFee via ${_selectedMethod.shortName})',
+          title: stepTitle,
           subtitle: _ticket.pickupLobby,
           time: pickupHour,
         ),
@@ -122,23 +223,34 @@ class _AmbilKendaraanScreenState extends State<AmbilKendaraanScreen> {
 
   Future<void> _processPaymentAndRequestCar() async {
     final finalHours = _ticket.accumulatedHours;
-    final fee = _ticket.totalParkingFee;
-    final paidFee = _ticket.formattedParkingFee;
+    final dueFee = _ticket.dueAtPickupFee;
+    final paidFee = _ticket.formattedDueAtPickupFee;
     final now = DateTime.now();
     final pickupHour =
         '${now.hour.toString().padLeft(2, '0')}.${now.minute.toString().padLeft(2, '0')}';
 
+    // Jika masih dalam kuota waktu prabayar (tidak overtime), langsung minta mobil tanpa bayar ulang
+    if (dueFee <= 0) {
+      await _finalizePickup(
+        finalHours: finalHours,
+        paidFee: 'Rp0',
+        pickupHour: pickupHour,
+      );
+      return;
+    }
+
+    // Jika sudah lewat waktu & tidak extend -> bayar biaya akumulasi overtime
     if (_selectedMethod.category == PaymentCategory.parveWallet) {
       final success = AuthStore.deductWallet(
-        amount: fee,
-        title: 'Parkir gedung ($finalHours jam)',
+        amount: dueFee,
+        title: 'Akumulasi parkir (+${_ticket.overtimeHours} jam)',
         subtitle: '${_ticket.locationName} • $pickupHour',
       );
       if (!success) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: const Text(
-              'Saldo Dompet PARVE tidak cukup. Silakan isi saldo atau pilih metode pembayaran lain (QRIS / E-Wallet / Bank).',
+              'Saldo Dompet PARVE tidak cukup. Silakan isi saldo atau pilih metode pembayaran lain.',
             ),
             action: SnackBarAction(
               label: 'Isi saldo',
@@ -175,8 +287,9 @@ class _AmbilKendaraanScreenState extends State<AmbilKendaraanScreen> {
     await showMidtransSandboxSheet(
       context: context,
       method: _selectedMethod,
-      amount: fee,
-      description: 'Total pembayaran parkir gedung ($finalHours jam)',
+      amount: dueFee,
+      description:
+          'Biaya akumulasi kelebihan waktu (${_ticket.overtimeHours} jam)',
       onConfirmed: () {
         _finalizePickup(
           finalHours: finalHours,
@@ -189,6 +302,8 @@ class _AmbilKendaraanScreenState extends State<AmbilKendaraanScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final hasOvertimeFee = _ticket.dueAtPickupFee > 0;
+
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: AppColors.pageOverlayStyle,
       child: Scaffold(
@@ -204,16 +319,26 @@ class _AmbilKendaraanScreenState extends State<AmbilKendaraanScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       BookingTopBar(
-                        title: 'Ambil kendaraan',
+                        title: 'Tiket aktif & ambil mobil',
                         onBack: () => Navigator.pop(context, _ticket),
                       ),
                       const SizedBox(height: 16),
-                      _buildEtaBannerCard(),
+                      _buildCountdownHeroCard(),
+                      if (_ticket.isExpiringSoon || _ticket.isOvertime) ...[
+                        const SizedBox(height: 12),
+                        _buildTimeWarningBanner(),
+                      ],
                       const SizedBox(height: 14),
-                      _buildVehicleAndLobbyCard(),
-                      const SizedBox(height: 18),
+                      _buildActiveTicketCard(),
+                      const SizedBox(height: 14),
+                      if (_ticket.isActive && !_ticket.isPickupRequested) ...[
+                        _buildExtendActionButton(),
+                        const SizedBox(height: 18),
+                      ],
                       Text(
-                        'Selesaikan pembayaran akumulasi parkir',
+                        hasOvertimeFee
+                            ? 'Rincian biaya akumulasi parkir'
+                            : 'Ringkasan pembayaran',
                         style: TextStyle(
                           color: AppColors.darkPrimary,
                           fontSize: 15.5,
@@ -222,29 +347,31 @@ class _AmbilKendaraanScreenState extends State<AmbilKendaraanScreen> {
                       ),
                       const SizedBox(height: 10),
                       _buildPaymentSummaryCard(),
-                      const SizedBox(height: 18),
-                      Text(
-                        'Metode pembayaran',
-                        style: TextStyle(
-                          color: AppColors.darkPrimary,
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w700,
+                      if (hasOvertimeFee) ...[
+                        const SizedBox(height: 18),
+                        Text(
+                          'Metode pembayaran akumulasi',
+                          style: TextStyle(
+                            color: AppColors.darkPrimary,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 10),
-                      PaymentMethodDropdown(
-                        selected: _selectedMethod,
-                        includeParveWallet: true,
-                        onChanged: (val) =>
-                            setState(() => _selectedMethod = val),
-                      ),
+                        const SizedBox(height: 10),
+                        PaymentMethodDropdown(
+                          selected: _selectedMethod,
+                          includeParveWallet: true,
+                          onChanged: (val) =>
+                              setState(() => _selectedMethod = val),
+                        ),
+                      ],
                       const SizedBox(height: 14),
-                      _buildInfoNoticeCard(),
+                      _buildInfoNoticeCard(hasOvertimeFee),
                     ],
                   ),
                 ),
               ),
-              _buildBottomPayBar(),
+              _buildBottomPayBar(hasOvertimeFee),
             ],
           ),
         ),
@@ -252,40 +379,247 @@ class _AmbilKendaraanScreenState extends State<AmbilKendaraanScreen> {
     );
   }
 
-  Widget _buildEtaBannerCard() {
+  Widget _buildCountdownHeroCard() {
+    final isLocked = _ticket.frozenElapsedSeconds != null;
+    final isOvertime = _ticket.isOvertime;
+    final isWarning = _ticket.isExpiringSoon;
+    final statusColor = isOvertime
+        ? const Color(0xFFFF7B7B)
+        : (isWarning ? const Color(0xFFF5BE44) : const Color(0xFF67D49B));
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: AppColors.heroDark,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: statusColor,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                  Text(
+                    isOvertime
+                        ? 'WAKTU HABIS • AKUMULASI AKTIF'
+                        : (isWarning
+                              ? 'SISA KURANG DARI 30 MENIT'
+                              : 'COUNTDOWN WAKTU PARKIR'),
+                    style: TextStyle(
+                      color: statusColor,
+                      fontSize: 10.6,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.7,
+                    ),
+                  ),
+                ],
+              ),
+              Text(
+                'Kuota ${_ticket.bookedHours} jam',
+                style: const TextStyle(
+                  color: AppColors.goldText,
+                  fontSize: 11.6,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isOvertime
+                        ? '+${_ticket.overtimeStopwatchText}'
+                        : _ticket.countdownText,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 30,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.1,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    isOvertime
+                        ? 'Melewati batas ${_ticket.expiresAtText} • +${_ticket.overtimeHours} jam'
+                        : 'Berakhir pukul ${_ticket.expiresAtText} • Sisa ${_ticket.remainingShortText}',
+                    style: const TextStyle(
+                      color: Color(0xFFA5A8A2),
+                      fontSize: 11.8,
+                    ),
+                  ),
+                ],
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    isOvertime ? 'Biaya akumulasi' : 'Status parkir',
+                    style: const TextStyle(
+                      color: Color(0xFFA5A8A2),
+                      fontSize: 10.8,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    isOvertime ? _ticket.formattedOvertimeFee : 'Lunas',
+                    style: TextStyle(
+                      color: isOvertime
+                          ? const Color(0xFFFF7B7B)
+                          : AppColors.goldText,
+                      fontSize: 17.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(
+              value: _ticket.countdownProgress,
+              minHeight: 5.5,
+              backgroundColor: Colors.white.withValues(alpha: 0.12),
+              valueColor: AlwaysStoppedAnimation<Color>(statusColor),
+            ),
+          ),
+          if (!isLocked) ...[
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 11),
+              child: Divider(height: 1, thickness: 1, color: Color(0xFF343832)),
+            ),
+            Row(
+              children: [
+                const Text(
+                  'Uji waktu:',
+                  style: TextStyle(
+                    color: Color(0xFF989C95),
+                    fontSize: 10.8,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 7),
+                _buildSimButton(
+                  label: 'Reset',
+                  onTap: () => _simulateRemaining(null),
+                ),
+                const SizedBox(width: 6),
+                _buildSimButton(
+                  label: 'Sisa 25 mnt',
+                  onTap: () => _simulateRemaining(const Duration(minutes: 25)),
+                ),
+                const SizedBox(width: 6),
+                _buildSimButton(
+                  label: '+1 jam lewat',
+                  onTap: () => _simulateRemaining(
+                    null,
+                    overtime: const Duration(minutes: 15),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSimButton({
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: const Color(0xFF2D312C),
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: const Color(0xFF434841)),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(
+            color: Color(0xFFE2E5DF),
+            fontSize: 10.4,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTimeWarningBanner() {
+    final isOvertime = _ticket.isOvertime;
+    final bgColor = isOvertime
+        ? (AppColors.isDark ? const Color(0xFF331D1D) : const Color(0xFFFDECEC))
+        : AppColors.softGoldBanner;
+    final borderColor = isOvertime
+        ? const Color(0xFFE05252).withValues(alpha: 0.45)
+        : AppColors.goldButton.withValues(alpha: 0.55);
+    final accentColor =
+        isOvertime ? const Color(0xFFD93838) : AppColors.navActive;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: borderColor),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(
-            Icons.timer_outlined,
-            color: AppColors.goldText,
-            size: 26,
+          Icon(
+            isOvertime
+                ? Icons.warning_amber_rounded
+                : Icons.notifications_active_outlined,
+            color: accentColor,
+            size: 20,
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Siap dalam ±5 menit',
+                Text(
+                  isOvertime
+                      ? 'Waktu parkir Anda telah habis'
+                      : 'Waktu parkir hampir habis (sisa ${_ticket.remainingMinutes} menit)',
                   style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 17.5,
+                    color: accentColor,
+                    fontSize: 13,
                     fontWeight: FontWeight.w700,
-                    letterSpacing: -0.2,
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 3),
                 Text(
-                  'Timer parkir: ${_ticket.liveStopwatchText} • Akumulasi ${_ticket.accumulatedHours} jam.',
-                  style: const TextStyle(
-                    color: Color(0xFFA0A39E),
-                    fontSize: 12.2,
+                  isOvertime
+                      ? 'Biaya akumulasi ${_ticket.formattedOvertimeFee} (${_ticket.overtimeHours} jam × ${_ticket.formattedOvertimeHourlyRate}) kini berlaku. Anda tetap dapat memperpanjang waktu atau langsung ambil mobil.'
+                      : 'Segera ambil kendaraan Anda atau tekan Extend Waktu (${_ticket.formattedExtendHourlyRate}/jam) agar tidak masuk ke biaya akumulasi ${_ticket.formattedOvertimeHourlyRate}/jam.',
+                  style: TextStyle(
+                    color: accentColor.withValues(alpha: 0.9),
+                    fontSize: 11.6,
+                    height: 1.38,
                   ),
                 ),
               ],
@@ -296,7 +630,7 @@ class _AmbilKendaraanScreenState extends State<AmbilKendaraanScreen> {
     );
   }
 
-  Widget _buildVehicleAndLobbyCard() {
+  Widget _buildActiveTicketCard() {
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
       decoration: BoxDecoration(
@@ -305,13 +639,47 @@ class _AmbilKendaraanScreenState extends State<AmbilKendaraanScreen> {
         border: Border.all(color: AppColors.cardBorder, width: 1.2),
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'TIKET AKTIF',
+                    style: TextStyle(
+                      color: AppColors.navActive,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    _ticket.ticketCode,
+                    style: TextStyle(
+                      color: AppColors.darkPrimary,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              StatusBadge(text: _ticket.statusText, isActive: _ticket.isActive),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 13),
+            child: Divider(height: 1, thickness: 1, color: AppColors.divider),
+          ),
           VehicleSummaryRow(
             ticket: _ticket,
             onVehicleTap: _cycleVehicleCategory,
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 14),
+            padding: const EdgeInsets.symmetric(vertical: 13),
             child: Divider(height: 1, thickness: 1, color: AppColors.divider),
           ),
           Row(
@@ -344,7 +712,7 @@ class _AmbilKendaraanScreenState extends State<AmbilKendaraanScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      _ticket.pickupLobby,
+                      '${_ticket.pickupLobby} • ${_ticket.parkingArea}',
                       style: TextStyle(
                         color: AppColors.textMuted,
                         fontSize: 11.8,
@@ -360,8 +728,48 @@ class _AmbilKendaraanScreenState extends State<AmbilKendaraanScreen> {
     );
   }
 
+  Widget _buildExtendActionButton() {
+    return Material(
+      color: AppColors.surface,
+      borderRadius: BorderRadius.circular(13),
+      child: InkWell(
+        onTap: _openExtendWaktu,
+        borderRadius: BorderRadius.circular(13),
+        child: Container(
+          height: 48,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(
+              color: AppColors.goldButton,
+              width: 1.3,
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.more_time_rounded,
+                color: AppColors.navActive,
+                size: 19,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                'Extend waktu parkir (+${_ticket.formattedExtendHourlyRate}/jam)',
+                style: TextStyle(
+                  color: AppColors.darkPrimary,
+                  fontSize: 13.6,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildPaymentSummaryCard() {
-    final accHours = _ticket.accumulatedHours;
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
       decoration: BoxDecoration(
@@ -374,26 +782,42 @@ class _AmbilKendaraanScreenState extends State<AmbilKendaraanScreen> {
           TicketDetailRow(label: 'Waktu masuk', value: _ticket.shortEntryTime),
           const SizedBox(height: 11),
           TicketDetailRow(
-            label: 'Timer durasi berjalan',
-            value: '${_ticket.liveStopwatchText} (${_ticket.liveDurationText})',
-          ),
-          const SizedBox(height: 11),
-          TicketDetailRow(
-            label: 'Akumulasi parkir ($accHours jam × ${_ticket.formattedHourlyRate})',
-            value: _ticket.formattedParkingFee,
-          ),
-          const SizedBox(height: 11),
-          TicketDetailRow(
-            label: 'Valet • sudah dibayar di awal',
+            label: 'Valet • Lunas di awal',
             value: _ticket.valetFee,
+          ),
+          const SizedBox(height: 11),
+          TicketDetailRow(
+            label:
+                'Parkir awal (${_ticket.initialBookedHours} jam × ${_ticket.formattedHourlyRate}) • Lunas',
+            value: _ticket.formattedInitialParkingFee,
+          ),
+          if (_ticket.extendedHours > 0) ...[
+            const SizedBox(height: 11),
+            TicketDetailRow(
+              label:
+                  'Extend waktu (${_ticket.extendedHours} jam × ${_ticket.formattedExtendHourlyRate}) • Lunas',
+              value: _ticket.formattedExtendedParkingFee,
+            ),
+          ],
+          const SizedBox(height: 11),
+          TicketDetailRow(
+            label: _ticket.isOvertime
+                ? 'Biaya akumulasi (+${_ticket.overtimeHours} jam × ${_ticket.formattedOvertimeHourlyRate})'
+                : 'Biaya akumulasi tambahan',
+            value: _ticket.formattedOvertimeFee,
+            isHighlight: _ticket.isOvertime,
           ),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 13),
             child: Divider(height: 1, thickness: 1, color: AppColors.divider),
           ),
           TicketDetailRow(
-            label: 'Total akumulasi parkir (Bayar sekarang)',
-            value: _ticket.formattedParkingFee,
+            label: _ticket.dueAtPickupFee > 0
+                ? 'Tagihan akumulasi (Bayar sekarang)'
+                : 'Tagihan tambahan saat ini',
+            value: _ticket.dueAtPickupFee > 0
+                ? _ticket.formattedDueAtPickupFee
+                : 'Rp0 (Lunas)',
             isHighlight: true,
           ),
         ],
@@ -401,7 +825,7 @@ class _AmbilKendaraanScreenState extends State<AmbilKendaraanScreen> {
     );
   }
 
-  Widget _buildInfoNoticeCard() {
+  Widget _buildInfoNoticeCard(bool hasOvertimeFee) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
       decoration: BoxDecoration(
@@ -422,8 +846,9 @@ class _AmbilKendaraanScreenState extends State<AmbilKendaraanScreen> {
           const SizedBox(width: 11),
           Expanded(
             child: Text(
-              'Biaya parkir dihitung berdasarkan akumulasi waktu berjalan (Rp5.000/jam, dibulatkan ke atas). '
-              'Timer akan berhenti otomatis saat pembayaran dikonfirmasi.',
+              hasOvertimeFee
+                  ? 'Kuota parkir prabayar Anda telah habis tanpa extend. Selesaikan pembayaran biaya akumulasi ${_ticket.formattedOvertimeFee} agar petugas segera mengantar mobil ke lobi.'
+                  : 'Valet dan kuota parkir ${_ticket.bookedHours} jam Anda sudah lunas di awal. Anda dapat langsung meminta mobil ke lobi tanpa biaya tambahan selama waktu belum habis.',
               style: TextStyle(
                 color: AppColors.navActive,
                 fontSize: 11.6,
@@ -436,7 +861,7 @@ class _AmbilKendaraanScreenState extends State<AmbilKendaraanScreen> {
     );
   }
 
-  Widget _buildBottomPayBar() {
+  Widget _buildBottomPayBar(bool hasOvertimeFee) {
     final bottomPadding = MediaQuery.of(context).padding.bottom;
     return Container(
       decoration: BoxDecoration(
@@ -459,7 +884,9 @@ class _AmbilKendaraanScreenState extends State<AmbilKendaraanScreen> {
             height: 49,
             child: Center(
               child: Text(
-                'Bayar ${_ticket.formattedParkingFee} & minta mobil',
+                hasOvertimeFee
+                    ? 'Bayar akumulasi ${_ticket.formattedDueAtPickupFee} & ambil mobil'
+                    : 'Ambil mobil ke lobi sekarang (Lunas)',
                 style: const TextStyle(
                   color: AppColors.onGold,
                   fontSize: 14.2,

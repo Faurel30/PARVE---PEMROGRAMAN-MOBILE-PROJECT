@@ -166,20 +166,28 @@ class _TicketCardState extends State<TicketCard> {
                 const SizedBox(height: 12),
                 if (ticket.isActive) ...[
                   TicketDetailRow(
-                    label: 'Timer durasi parkir',
-                    value:
-                        '${ticket.liveStopwatchText} (${ticket.accumulatedHours} jam)',
+                    label: ticket.isOvertime
+                        ? 'Status waktu (Melewati batas)'
+                        : 'Sisa waktu parkir',
+                    value: ticket.isOvertime
+                        ? '+${ticket.overtimeStopwatchText} (${ticket.overtimeHours} jam)'
+                        : '${ticket.countdownText} (${ticket.bookedHours} jam)',
+                    isHighlight: ticket.isExpiringSoon || ticket.isOvertime,
                   ),
                   const SizedBox(height: 12),
                   TicketDetailRow(
-                    label: 'Valet (Lunas di awal)',
-                    value: ticket.valetFee,
+                    label: 'Valet & parkir (${ticket.bookedHours} jam) Lunas',
+                    value: ParkingTicket.formatRupiah(
+                      ticket.valetFeeAmount + ticket.prepaidParkingFee,
+                    ),
                   ),
                   const SizedBox(height: 12),
                   TicketDetailRow(
-                    label: 'Akumulasi parkir (Rp5.000/jam)',
-                    value: ticket.formattedParkingFee,
-                    isHighlight: true,
+                    label: 'Biaya akumulasi tambahan',
+                    value: ticket.isOvertime
+                        ? ticket.formattedOvertimeFee
+                        : 'Rp0 (Dalam kuota)',
+                    isHighlight: ticket.isOvertime,
                   ),
                 ] else ...[
                   TicketDetailRow(

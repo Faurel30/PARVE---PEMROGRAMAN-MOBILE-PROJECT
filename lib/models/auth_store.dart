@@ -95,7 +95,7 @@ class _UserSessionSnapshot {
   int walletBalance;
   List<WalletTransaction> walletTransactions;
   List<SavedVehicle> savedVehicles;
-  ParkingTicket activeTicket;
+  List<ParkingTicket> activeTickets;
   List<ParkingTicket> ticketHistory;
   bool hasBookedOnce;
   Uint8List? profilePhotoBytes;
@@ -104,13 +104,13 @@ class _UserSessionSnapshot {
     this.walletBalance = 0,
     List<WalletTransaction>? walletTransactions,
     List<SavedVehicle>? savedVehicles,
-    ParkingTicket? activeTicket,
+    List<ParkingTicket>? activeTickets,
     List<ParkingTicket>? ticketHistory,
     this.hasBookedOnce = false,
     this.profilePhotoBytes,
   }) : walletTransactions = walletTransactions ?? [],
        savedVehicles = savedVehicles ?? [],
-       activeTicket = activeTicket ?? ParkingTicket.createEmptyInitial(),
+       activeTickets = activeTickets ?? [],
        ticketHistory = ticketHistory ?? [];
 }
 
@@ -135,14 +135,78 @@ class AuthStore {
   static UserAccount? currentUser;
 
   static final List<SavedVehicle> savedVehicles = [];
-  static ParkingTicket activeTicket = ParkingTicket.createEmptyInitial();
+  static final List<ParkingTicket> activeTickets = [];
+  static ParkingTicket _emptyPlaceholderTicket =
+      ParkingTicket.createEmptyInitial();
   static final List<ParkingTicket> ticketHistory = [];
   static bool hasBookedOnce = false;
+
+  static String normalizePlate(String plate) =>
+      plate.replaceAll(RegExp(r'\s+'), '').toUpperCase();
+
+  /// Mencari tiket aktif milik kendaraan dengan plat nomor tertentu (case & spasi insensitive)
+  static ParkingTicket? findActiveTicketForPlate(String plateNumber) {
+    final target = normalizePlate(plateNumber);
+    if (target.isEmpty) return null;
+    for (final t in activeTickets) {
+      if (t.isActive && normalizePlate(t.plateNumber) == target) {
+        return t;
+      }
+    }
+    return null;
+  }
+
+  /// True jika kendaraan dengan plat tersebut masih memiliki tiket parkir aktif
+  static bool hasActiveTicketForPlate(String plateNumber) =>
+      findActiveTicketForPlate(plateNumber) != null;
+
+  /// Menambah atau memperbarui tiket aktif berdasarkan `ticketCode` tanpa menimpa tiket mobil lain
+  static void upsertActiveTicket(ParkingTicket ticket) {
+    if (!ticket.isActive) {
+      activeTickets.removeWhere((t) => t.ticketCode == ticket.ticketCode);
+      _emptyPlaceholderTicket = ticket;
+    } else {
+      final idx = activeTickets.indexWhere(
+        (t) => t.ticketCode == ticket.ticketCode,
+      );
+      if (idx >= 0) {
+        activeTickets[idx] = ticket;
+      } else {
+        activeTickets.insert(0, ticket);
+      }
+    }
+    _saveCurrentToUserSnapshot();
+    _notifySessionChanged();
+  }
+
+  /// Tiket aktif utama (terbaru) — tetap kompatibel dengan seluruh layar yang membaca `AuthStore.activeTicket`
+  static ParkingTicket get activeTicket {
+    if (activeTickets.isNotEmpty) {
+      return activeTickets.first;
+    }
+    return _emptyPlaceholderTicket;
+  }
+
+  static set activeTicket(ParkingTicket value) {
+    if (!value.isActive) {
+      activeTickets.removeWhere((t) => t.ticketCode == value.ticketCode);
+      _emptyPlaceholderTicket = value;
+      return;
+    }
+    final idx = activeTickets.indexWhere(
+      (t) => t.ticketCode == value.ticketCode,
+    );
+    if (idx >= 0) {
+      activeTickets[idx] = value;
+    } else {
+      activeTickets.insert(0, value);
+    }
+  }
 
   static bool _isLoadingUserSession = false;
   static String? _lastLoadedSessionEmail;
 
-  /// Menyimpan jumlah tiket/kendaraan aktif tambahan di tiap mall (di luar activeTicket utama)
+  /// Menyimpan jumlah tiket/kendaraan aktif tambahan di tiap mall (di luar activeTickets)
   static final Map<String, int> _extraActiveBookingsByMall = {};
 
   /// Menyimpan state user yang sedang aktif ke dalam cache per-email sebelum logout / ganti akun
@@ -154,7 +218,7 @@ class AuthStore {
       walletBalance: walletBalance,
       walletTransactions: List<WalletTransaction>.from(walletTransactions),
       savedVehicles: List<SavedVehicle>.from(savedVehicles),
-      activeTicket: activeTicket,
+      activeTickets: List<ParkingTicket>.from(activeTickets),
       ticketHistory: List<ParkingTicket>.from(ticketHistory),
       hasBookedOnce: hasBookedOnce,
       profilePhotoBytes: profilePhotoBytes,
@@ -166,10 +230,11 @@ class AuthStore {
     walletBalance = defaultInitialBalance;
     walletTransactions.clear();
     savedVehicles.clear();
+    activeTickets.clear();
     ticketHistory.clear();
     hasBookedOnce = false;
     profilePhotoBytes = null;
-    activeTicket = ParkingTicket.createEmptyInitial().copyWith(
+    _emptyPlaceholderTicket = ParkingTicket.createEmptyInitial().copyWith(
       userName: userName,
       walletBalance: defaultInitialBalance,
     );
@@ -190,12 +255,24 @@ class AuthStore {
     savedVehicles
       ..clear()
       ..addAll(snap.savedVehicles);
+    activeTickets
+      ..clear()
+      ..addAll(
+        snap.activeTickets
+            .where((t) => t.isActive)
+            .map(
+              (t) => t.copyWith(
+                userName: user.firstName,
+                walletBalance: walletBalance,
+              ),
+            ),
+      );
     ticketHistory
       ..clear()
       ..addAll(snap.ticketHistory);
     hasBookedOnce = snap.hasBookedOnce;
     profilePhotoBytes = snap.profilePhotoBytes;
-    activeTicket = snap.activeTicket.copyWith(
+    _emptyPlaceholderTicket = ParkingTicket.createEmptyInitial().copyWith(
       userName: user.firstName,
       walletBalance: walletBalance,
     );
@@ -443,17 +520,20 @@ class AuthStore {
             .eq('user_email', cleanEmail)
             .order('created_at', ascending: false);
 
+        activeTickets.clear();
         ticketHistory.clear();
         hasBookedOnce = ticketRows.isNotEmpty;
-        ParkingTicket? foundActive;
+        final seenActivePlates = <String>{};
 
         for (final row in ticketRows) {
           final mapped = _ticketFromSupabaseRow(
             row,
             fallbackUserName: userName,
           );
-          if (mapped.isActive && foundActive == null) {
-            foundActive = mapped;
+          final plateKey = normalizePlate(mapped.plateNumber);
+          if (mapped.isActive && !seenActivePlates.contains(plateKey)) {
+            seenActivePlates.add(plateKey);
+            activeTickets.add(mapped.copyWith(walletBalance: walletBalance));
           } else {
             ticketHistory.add(
               mapped.copyWith(
@@ -465,13 +545,11 @@ class AuthStore {
           }
         }
 
-        if (foundActive != null) {
-          activeTicket = foundActive.copyWith(walletBalance: walletBalance);
-        } else {
-          activeTicket = ParkingTicket.createEmptyInitial().copyWith(
-            userName: userName,
-            walletBalance: walletBalance,
-          );
+        _emptyPlaceholderTicket = ParkingTicket.createEmptyInitial().copyWith(
+          userName: userName,
+          walletBalance: walletBalance,
+        );
+        if (activeTickets.isEmpty) {
           syncTicketWithPrimaryVehicle();
         }
 
@@ -563,9 +641,9 @@ class AuthStore {
     }
   }
 
-  /// Menyimpan tiket valet aktif yang baru dipesan ke tabel `tickets` & mengupdate slot `malls` di Supabase
-  static void syncActiveTicketToSupabase() {
-    final ticket = activeTicket;
+  /// Menyimpan tiket valet aktif yang baru dipesan / diperpanjang ke tabel `tickets` & mengupdate slot `malls` di Supabase
+  static void syncActiveTicketToSupabase([ParkingTicket? specificTicket]) {
+    final ticket = specificTicket ?? activeTicket;
     final user = currentUser;
     if (!ticket.isActive || user == null) return;
 
@@ -614,11 +692,12 @@ class AuthStore {
     final key = mallName.trim().toLowerCase();
     int count = _extraActiveBookingsByMall[key] ?? 0;
 
-    final isMainTicketHere = activeTicket.isActive &&
-        !activeTicket.isPickupRequested &&
-        activeTicket.locationName.trim().toLowerCase() == key;
-    if (isMainTicketHere) {
-      count += 1;
+    for (final t in activeTickets) {
+      if (t.isActive &&
+          !t.isPickupRequested &&
+          t.locationName.trim().toLowerCase() == key) {
+        count += 1;
+      }
     }
     return count.clamp(0, maxSlots);
   }
@@ -632,19 +711,10 @@ class AuthStore {
     return (maxSlots - occupied).clamp(0, maxSlots);
   }
 
-  /// Dipanggil saat user memesan valet baru agar slot parkir di mall tersebut berkurang secara real-time
+  /// Dipanggil saat user memesan valet baru agar status booking tercatat
   static void recordNewValetBooking(String newMallName) {
     hasBookedOnce = true;
     final newKey = newMallName.trim().toLowerCase();
-    final prevActive = activeTicket.isActive && !activeTicket.isPickupRequested;
-    final prevKey = activeTicket.locationName.trim().toLowerCase();
-
-    if (prevActive) {
-      final currentExtra = _extraActiveBookingsByMall[prevKey] ?? 0;
-      _extraActiveBookingsByMall[prevKey] =
-          (currentExtra + 1).clamp(0, uniformMallSlots);
-    }
-
     final currentNewExtra = _extraActiveBookingsByMall[newKey] ?? 0;
     if (currentNewExtra >= uniformMallSlots) {
       _extraActiveBookingsByMall[newKey] = uniformMallSlots - 1;
@@ -654,8 +724,7 @@ class AuthStore {
 
   /// Dipanggil saat user meminta kendaraan diantar ke lobi (setelah bayar parkir)
   static void syncPickupRequestToSupabase(ParkingTicket ticket) {
-    activeTicket = ticket;
-    _saveCurrentToUserSnapshot();
+    upsertActiveTicket(ticket);
     unawaited(
       _runDbOp((db) async {
         await db.from('tickets').update({
@@ -668,7 +737,7 @@ class AuthStore {
     );
   }
 
-  /// Dipanggil saat kendaraan diambil & dibayar
+  /// Dipanggil saat kendaraan diambil & dibayar (hanya menyelesaikan tiket mobil ini tanpa mengganggu tiket mobil lain)
   static ParkingTicket completeActiveTicket(ParkingTicket completed) {
     releaseValetSlot(completed.locationName);
     final finished = completed.copyWith(
@@ -676,7 +745,7 @@ class AuthStore {
       isPickupRequested: true,
       statusText: 'Selesai',
     );
-    activeTicket = finished;
+    activeTickets.removeWhere((t) => t.ticketCode == finished.ticketCode);
     ticketHistory.insert(0, finished);
     _saveCurrentToUserSnapshot();
 
@@ -716,19 +785,30 @@ class AuthStore {
   /// Untuk simulasi tambah/kurang mobil aktif secara langsung di mall tertentu
   static void adjustMallOccupiedSlots(String mallName, int delta) {
     final key = mallName.trim().toLowerCase();
-    final isMainTicketHere = activeTicket.isActive &&
-        !activeTicket.isPickupRequested &&
-        activeTicket.locationName.trim().toLowerCase() == key;
-    final mainSlot = isMainTicketHere ? 1 : 0;
+    final activeAtMall = activeTickets
+        .where(
+          (t) =>
+              t.isActive &&
+              !t.isPickupRequested &&
+              t.locationName.trim().toLowerCase() == key,
+        )
+        .length;
     final currentTotal = occupiedSlotsForMall(mallName);
     final targetTotal = (currentTotal + delta).clamp(0, uniformMallSlots);
 
-    if (targetTotal == 0 && isMainTicketHere) {
-      activeTicket = activeTicket.copyWith(isPickupRequested: true);
+    if (targetTotal == 0 && activeAtMall > 0) {
+      for (int i = 0; i < activeTickets.length; i++) {
+        final t = activeTickets[i];
+        if (t.isActive &&
+            !t.isPickupRequested &&
+            t.locationName.trim().toLowerCase() == key) {
+          activeTickets[i] = t.copyWith(isPickupRequested: true);
+        }
+      }
       _extraActiveBookingsByMall[key] = 0;
     } else {
       _extraActiveBookingsByMall[key] =
-          (targetTotal - mainSlot).clamp(0, uniformMallSlots);
+          (targetTotal - activeAtMall).clamp(0, uniformMallSlots);
     }
 
     final mallOccupied = occupiedSlotsForMall(mallName);
@@ -843,7 +923,12 @@ class AuthStore {
       }
     }
     currentUser = updated;
-    activeTicket = activeTicket.copyWith(userName: updated.firstName);
+    for (int i = 0; i < activeTickets.length; i++) {
+      activeTickets[i] = activeTickets[i].copyWith(userName: updated.firstName);
+    }
+    _emptyPlaceholderTicket = _emptyPlaceholderTicket.copyWith(
+      userName: updated.firstName,
+    );
     _saveCurrentToUserSnapshot();
 
     unawaited(() async {
@@ -896,7 +981,14 @@ class AuthStore {
   }) {
     if (amount <= 0) return;
     walletBalance += amount;
-    activeTicket = activeTicket.copyWith(walletBalance: walletBalance);
+    for (int i = 0; i < activeTickets.length; i++) {
+      activeTickets[i] = activeTickets[i].copyWith(
+        walletBalance: walletBalance,
+      );
+    }
+    _emptyPlaceholderTicket = _emptyPlaceholderTicket.copyWith(
+      walletBalance: walletBalance,
+    );
     final trx = WalletTransaction(
       id: 'trx-${DateTime.now().millisecondsSinceEpoch}',
       title: 'Isi saldo',
@@ -918,7 +1010,14 @@ class AuthStore {
   }) {
     if (amount <= 0 || walletBalance < amount) return false;
     walletBalance -= amount;
-    activeTicket = activeTicket.copyWith(walletBalance: walletBalance);
+    for (int i = 0; i < activeTickets.length; i++) {
+      activeTickets[i] = activeTickets[i].copyWith(
+        walletBalance: walletBalance,
+      );
+    }
+    _emptyPlaceholderTicket = _emptyPlaceholderTicket.copyWith(
+      walletBalance: walletBalance,
+    );
     final trx = WalletTransaction(
       id: 'trx-${DateTime.now().millisecondsSinceEpoch}',
       title: title,
@@ -975,7 +1074,7 @@ class AuthStore {
   static void syncTicketWithPrimaryVehicle() {
     if (savedVehicles.isEmpty) return;
     final primary = primaryVehicle;
-    activeTicket = activeTicket.copyWith(
+    _emptyPlaceholderTicket = _emptyPlaceholderTicket.copyWith(
       vehicleName: primary.name,
       plateNumber: primary.plateNumber,
       vehicleSpecs: primary.specs,
@@ -1087,10 +1186,7 @@ class AuthStore {
     // Pastikan sesi untuk akun baru ini benar-benar bersih dari 0
     _perUserSessions[newUser.email] = _UserSessionSnapshot(
       walletBalance: defaultInitialBalance,
-      activeTicket: ParkingTicket.createEmptyInitial().copyWith(
-        userName: newUser.firstName,
-        walletBalance: defaultInitialBalance,
-      ),
+      activeTickets: [],
     );
     currentUser = null;
     _lastLoadedSessionEmail = null;
@@ -1151,10 +1247,11 @@ class AuthStore {
     isBalanceVisible = true;
     walletTransactions.clear();
     savedVehicles.clear();
+    activeTickets.clear();
     _extraActiveBookingsByMall.clear();
     ticketHistory.clear();
     hasBookedOnce = false;
     _lastLoadedSessionEmail = null;
-    activeTicket = ParkingTicket.createEmptyInitial();
+    _emptyPlaceholderTicket = ParkingTicket.createEmptyInitial();
   }
 }

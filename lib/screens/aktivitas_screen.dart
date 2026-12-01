@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import '../core/app_colors.dart';
 import '../models/auth_store.dart';
 import '../models/ticket_model.dart';
 import '../widgets/parve_bottom_nav.dart';
 import '../widgets/parve_header.dart';
 import '../widgets/ticket_card.dart';
+import 'ambil_kendaraan_screen.dart';
 import 'beranda_screen.dart';
 import 'dompet_screen.dart';
+import 'extend_waktu_screen.dart';
 import 'kendaraan_saya_screen.dart';
 import 'pantau_kendaraan_screen.dart';
 import 'pesan_valet_screen.dart';
@@ -25,7 +28,7 @@ class AktivitasScreen extends StatefulWidget {
 class _AktivitasScreenState extends State<AktivitasScreen> {
   late int _selectedTabIndex = widget.initialTabIndex;
 
-  ParkingTicket get _activeTicket => AuthStore.activeTicket;
+  List<ParkingTicket> get _activeTickets => AuthStore.activeTickets;
 
   void _onSessionChanged() {
     if (mounted) setState(() {});
@@ -45,7 +48,7 @@ class _AktivitasScreenState extends State<AktivitasScreen> {
   }
 
   void _updateActiveTicket(ParkingTicket updated) {
-    setState(() => AuthStore.activeTicket = updated);
+    setState(() => AuthStore.upsertActiveTicket(updated));
   }
 
   Future<void> _openKendaraanSaya() async {
@@ -58,12 +61,50 @@ class _AktivitasScreenState extends State<AktivitasScreen> {
     }
   }
 
-  Future<void> _openPantauKendaraan() async {
+  Future<void> _openExtendWaktu(ParkingTicket ticket) async {
+    final updated = await Navigator.push<ParkingTicket>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ExtendWaktuScreen(
+          ticket: ticket,
+          onTicketUpdated: (newTicket) {
+            if (mounted) {
+              _updateActiveTicket(newTicket);
+            }
+          },
+        ),
+      ),
+    );
+    if (updated != null && mounted) {
+      _updateActiveTicket(updated);
+    }
+  }
+
+  Future<void> _openAmbilMobil(ParkingTicket ticket) async {
+    final updated = await Navigator.push<ParkingTicket>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => AmbilKendaraanScreen(
+          ticket: ticket,
+          onTicketUpdated: (newTicket) {
+            if (mounted) {
+              _updateActiveTicket(newTicket);
+            }
+          },
+        ),
+      ),
+    );
+    if (updated != null && mounted) {
+      _updateActiveTicket(updated);
+    }
+  }
+
+  Future<void> _openPantauKendaraan(ParkingTicket ticket) async {
     final updated = await Navigator.push<ParkingTicket>(
       context,
       MaterialPageRoute(
         builder: (context) => PantauKendaraanScreen(
-          ticket: _activeTicket,
+          ticket: ticket,
           onTicketUpdated: (newTicket) {
             if (mounted) {
               _updateActiveTicket(newTicket);
@@ -118,7 +159,7 @@ class _AktivitasScreenState extends State<AktivitasScreen> {
           style: TextStyle(color: AppColors.darkPrimary),
         ),
         content: Text(
-          'Tunjukkan QR Code pada tiket aktif kepada petugas valet saat ingin mengambil kendaraan Anda.',
+          'Tunjukkan nomor tiket digital dan plat kendaraan kepada petugas valet di lobi saat mengambil mobil Anda. Anda dapat memperpanjang waktu parkir sebelum countdown habis.',
           style: TextStyle(color: AppColors.textSecondary),
         ),
         actions: [
@@ -155,22 +196,56 @@ class _AktivitasScreenState extends State<AktivitasScreen> {
                       _buildSegmentedTabs(),
                       const SizedBox(height: 17),
                       if (_selectedTabIndex == 0) ...[
-                        if (_activeTicket.isActive) ...[
-                          TicketCard(
-                            ticket: _activeTicket,
-                            onVehicleTap: _openKendaraanSaya,
-                          ),
-                          const SizedBox(height: 18),
-                          _buildPantauButton(),
+                        if (_activeTickets.isNotEmpty) ...[
+                          for (int i = 0; i < _activeTickets.length; i++) ...[
+                            if (i > 0) ...[
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 16,
+                                ),
+                                child: Divider(
+                                  height: 1,
+                                  thickness: 1,
+                                  color: AppColors.divider,
+                                ),
+                              ),
+                            ],
+                            TicketCard(
+                              ticket: _activeTickets[i],
+                              onVehicleTap: _openKendaraanSaya,
+                            ),
+                            const SizedBox(height: 12),
+                            if (!_activeTickets[i].isPickupRequested) ...[
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: _buildExtendButton(
+                                      _activeTickets[i],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: _buildAmbilButton(
+                                      _activeTickets[i],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                            ],
+                            _buildPantauButton(_activeTickets[i]),
+                          ],
                           const SizedBox(height: 14),
                           Text(
-                            'Biaya parkir dibayar saat pengambilan kendaraan.',
+                            'Perpanjang waktu (Rp15.000/jam) sebelum habis agar tidak terkena biaya akumulasi Rp20.000/jam.',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               color: AppColors.textSecondary,
-                              fontSize: 11.8,
+                              fontSize: 11.6,
                             ),
                           ),
+                          const SizedBox(height: 14),
+                          _buildBookAnotherCarButton(),
                         ] else ...[
                           _buildEmptyActiveTicketCard(),
                         ],
@@ -188,10 +263,7 @@ class _AktivitasScreenState extends State<AktivitasScreen> {
                   ),
                 ),
               ),
-              ParveBottomNav(
-                currentIndex: 1,
-                onTap: _onBottomNavTap,
-              ),
+              ParveBottomNav(currentIndex: 1, onTap: _onBottomNavTap),
             ],
           ),
         ),
@@ -200,14 +272,20 @@ class _AktivitasScreenState extends State<AktivitasScreen> {
   }
 
   Widget _buildSegmentedTabs() {
-    const tabs = ['Tiket aktif', 'Riwayat parkir'];
+    final activeCount = _activeTickets.length;
+    final tabs = [
+      activeCount > 1 ? 'Tiket aktif ($activeCount)' : 'Tiket aktif',
+      'Riwayat parkir',
+    ];
     return Row(
       children: List.generate(tabs.length, (i) {
         final isSelected = _selectedTabIndex == i;
         return Expanded(
           child: Padding(
-            padding:
-                EdgeInsets.only(left: i == 0 ? 0 : 4, right: i == 0 ? 4 : 0),
+            padding: EdgeInsets.only(
+              left: i == 0 ? 0 : 4,
+              right: i == 0 ? 4 : 0,
+            ),
             child: GestureDetector(
               onTap: () => setState(() => _selectedTabIndex = i),
               child: AnimatedContainer(
@@ -228,8 +306,7 @@ class _AktivitasScreenState extends State<AktivitasScreen> {
                   style: TextStyle(
                     color: isSelected ? Colors.white : AppColors.textSecondary,
                     fontSize: 12.8,
-                    fontWeight:
-                        isSelected ? FontWeight.w600 : FontWeight.w500,
+                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
                   ),
                 ),
               ),
@@ -279,9 +356,9 @@ class _AktivitasScreenState extends State<AktivitasScreen> {
           Text(
             hasHistory
                 ? 'Kendaraan Anda sudah diambil dan tiket aktif telah selesai. '
-                    'Tiket sebelumnya kini tersimpan di tab Riwayat parkir.'
+                      'Tiket sebelumnya kini tersimpan di tab Riwayat parkir.'
                 : 'Anda belum memiliki sesi parkir yang sedang berjalan. '
-                    'Pesan layanan valet saat tiba di mall pilihan Anda.',
+                      'Pesan layanan valet saat tiba di mall pilihan Anda.',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: AppColors.textSecondary,
@@ -341,10 +418,7 @@ class _AktivitasScreenState extends State<AktivitasScreen> {
               icon: const Icon(Icons.history_rounded, size: 18),
               label: const Text(
                 'Lihat riwayat parkir',
-                style: TextStyle(
-                  fontSize: 13.2,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: TextStyle(fontSize: 13.2, fontWeight: FontWeight.w700),
               ),
             ),
           ],
@@ -401,12 +475,82 @@ class _AktivitasScreenState extends State<AktivitasScreen> {
     );
   }
 
-  Widget _buildPantauButton() {
+  Widget _buildExtendButton(ParkingTicket ticket) {
+    return Material(
+      color: AppColors.surface,
+      borderRadius: BorderRadius.circular(11),
+      child: InkWell(
+        onTap: () => _openExtendWaktu(ticket),
+        borderRadius: BorderRadius.circular(11),
+        child: Container(
+          height: 46,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: AppColors.goldButton, width: 1.3),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.more_time_rounded,
+                size: 17,
+                color: AppColors.navActive,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                'Extend waktu',
+                style: TextStyle(
+                  color: AppColors.darkPrimary,
+                  fontSize: 13.0,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAmbilButton(ParkingTicket ticket) {
+    return Material(
+      color: AppColors.heroDark,
+      borderRadius: BorderRadius.circular(11),
+      child: InkWell(
+        onTap: () => _openAmbilMobil(ticket),
+        borderRadius: BorderRadius.circular(11),
+        child: const SizedBox(
+          height: 46,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.directions_car_outlined,
+                size: 17,
+                color: AppColors.goldText,
+              ),
+              SizedBox(width: 6),
+              Text(
+                'Ambil mobil',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 13.0,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPantauButton(ParkingTicket ticket) {
     return Material(
       color: AppColors.goldButton,
       borderRadius: BorderRadius.circular(11),
       child: InkWell(
-        onTap: _openPantauKendaraan,
+        onTap: () => _openPantauKendaraan(ticket),
         borderRadius: BorderRadius.circular(11),
         child: const SizedBox(
           height: 49,
@@ -426,6 +570,33 @@ class _AktivitasScreenState extends State<AktivitasScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildBookAnotherCarButton() {
+    return OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: AppColors.darkPrimary,
+        side: BorderSide(color: AppColors.cardBorder, width: 1.2),
+        minimumSize: const Size.fromHeight(44),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+      ),
+      onPressed: () async {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const PesanValetScreen()),
+        );
+        if (mounted) setState(() {});
+      },
+      icon: Icon(
+        Icons.add_circle_outline_rounded,
+        size: 18,
+        color: AppColors.navActive,
+      ),
+      label: const Text(
+        'Pesan valet untuk mobil lain',
+        style: TextStyle(fontSize: 13.0, fontWeight: FontWeight.w600),
       ),
     );
   }

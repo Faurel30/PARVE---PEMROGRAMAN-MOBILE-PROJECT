@@ -8,6 +8,7 @@ import '../models/ticket_model.dart';
 import '../widgets/booking_step_header.dart';
 import '../widgets/ticket_card.dart';
 import 'ambil_kendaraan_screen.dart';
+import 'extend_waktu_screen.dart';
 import 'pantau_kendaraan_screen.dart';
 import 'pesan_valet_screen.dart';
 
@@ -21,13 +22,14 @@ class NotifikasiScreen extends StatefulWidget {
 class _NotifikasiScreenState extends State<NotifikasiScreen> {
   Timer? _liveTimer;
 
-  ParkingTicket get _ticket => AuthStore.activeTicket;
+  List<ParkingTicket> get _activeTickets => AuthStore.activeTickets;
 
   @override
   void initState() {
     super.initState();
     _liveTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && _ticket.frozenElapsedSeconds == null) {
+      if (mounted &&
+          _activeTickets.any((t) => t.frozenElapsedSeconds == null)) {
         setState(() {});
       }
     });
@@ -39,15 +41,15 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
     super.dispose();
   }
 
-  Future<void> _openPantau() async {
+  Future<void> _openPantau(ParkingTicket ticket) async {
     await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => PantauKendaraanScreen(
-          ticket: _ticket,
+          ticket: ticket,
           onTicketUpdated: (updated) {
             if (mounted) {
-              setState(() => AuthStore.activeTicket = updated);
+              setState(() => AuthStore.upsertActiveTicket(updated));
             }
           },
         ),
@@ -56,15 +58,32 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _openAmbil() async {
+  Future<void> _openExtend(ParkingTicket ticket) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ExtendWaktuScreen(
+          ticket: ticket,
+          onTicketUpdated: (updated) {
+            if (mounted) {
+              setState(() => AuthStore.upsertActiveTicket(updated));
+            }
+          },
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openAmbil(ParkingTicket ticket) async {
     await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => AmbilKendaraanScreen(
-          ticket: _ticket,
+          ticket: ticket,
           onTicketUpdated: (updated) {
             if (mounted) {
-              setState(() => AuthStore.activeTicket = updated);
+              setState(() => AuthStore.upsertActiveTicket(updated));
             }
           },
         ),
@@ -74,6 +93,7 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
   }
 
   void _showHelpCenterDialog() {
+    final t = AuthStore.activeTicket;
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
@@ -84,7 +104,7 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
         ),
         content: Text(
           'Jika membutuhkan bantuan pemantauan atau pengambilan mobil, '
-          'hubungi petugas valet lobi ${_ticket.locationName} (${_ticket.pickupLobby}).',
+          'hubungi petugas valet lobi ${t.locationName} (${t.pickupLobby}).',
           style: TextStyle(color: AppColors.textSecondary),
         ),
         actions: [
@@ -99,11 +119,16 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final t = _ticket;
-    final hasSessionNotifications = AuthStore.hasBookedOnce || t.isActive;
-    final unreadCount = !hasSessionNotifications
-        ? 0
-        : (t.isPickupRequested ? 4 : 3);
+    final ticketsToShow = _activeTickets.isNotEmpty
+        ? _activeTickets
+        : (AuthStore.hasBookedOnce ? [AuthStore.activeTicket] : <ParkingTicket>[]);
+    final hasSessionNotifications = ticketsToShow.isNotEmpty;
+    int unreadCount = 0;
+    for (final t in ticketsToShow) {
+      unreadCount += 1;
+      if (t.isActive && (t.isExpiringSoon || t.isOvertime)) unreadCount += 1;
+      if (t.isPickupRequested) unreadCount += 1;
+    }
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: AppColors.pageOverlayStyle,
@@ -147,49 +172,90 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
                       if (!hasSessionNotifications) ...[
                         _buildEmptyNotificationsCard(),
                       ] else ...[
-                        if (t.isPickupRequested) ...[
+                        for (final t in ticketsToShow) ...[
+                          if (t.isActive &&
+                              (t.isExpiringSoon || t.isOvertime)) ...[
+                            _NotificationCard(
+                              iconBg: t.isOvertime
+                                  ? const Color(0xFFFDECEC)
+                                  : AppColors.softGoldBanner,
+                              iconColor: t.isOvertime
+                                  ? const Color(0xFFD93838)
+                                  : AppColors.navActive,
+                              icon: t.isOvertime
+                                  ? Icons.warning_amber_rounded
+                                  : Icons.notifications_active_outlined,
+                              title: t.isOvertime
+                                  ? 'Waktu parkir habis — ${t.plateNumber}'
+                                  : 'Waktu parkir hampir habis — ${t.plateNumber}',
+                              description: t.isOvertime
+                                  ? 'Kuota ${t.bookedHours} jam parkir untuk ${t.vehicleName} ${t.plateNumber} telah berakhir pada ${t.expiresAtText}. '
+                                      'Biaya akumulasi tambahan ${t.formattedOvertimeFee} sedang berlaku.'
+                                  : 'Sisa waktu parkir untuk ${t.vehicleName} ${t.plateNumber} tinggal ${t.remainingShortText} (berakhir ${t.expiresAtText}). '
+                                      'Segera ambil mobil atau perpanjang waktu parkir (${t.formattedExtendHourlyRate}/jam) agar tidak terkena akumulasi ${t.formattedOvertimeHourlyRate}/jam.',
+                              ticket: t,
+                              metaLabel: t.isOvertime
+                                  ? 'Biaya akumulasi saat ini'
+                                  : 'Sisa countdown parkir',
+                              metaValue: t.isOvertime
+                                  ? '${t.formattedOvertimeFee} (+${t.overtimeHours} jam)'
+                                  : '${t.countdownText} (${t.expiresAtText})',
+                              buttonLabel: 'Extend waktu parkir',
+                              onButtonTap: () => _openExtend(t),
+                            ),
+                            const SizedBox(height: 16),
+                          ],
+                          if (t.isPickupRequested) ...[
+                            _NotificationCard(
+                              iconBg: AppColors.badgeBg,
+                              iconColor: AppColors.badgeGreen,
+                              icon: Icons.verified_rounded,
+                              title: 'Pembayaran parkir berhasil',
+                              description:
+                                  'Tagihan parkir sebesar ${t.formattedParkingFee} (${t.accumulatedHours} jam) '
+                                  'untuk ${t.vehicleName} ${t.plateNumber} telah lunas. '
+                                  'Petugas valet (${t.valetOfficerName}) sedang mengantar kendaraan Anda ke ${t.pickupLobby}.',
+                              ticket: t,
+                              metaLabel: 'Total transaksi selesai',
+                              metaValue: t.formattedGrandTotal,
+                              buttonLabel: 'Lihat status kendaraan',
+                              onButtonTap: () => _openPantau(t),
+                            ),
+                            const SizedBox(height: 16),
+                          ],
                           _NotificationCard(
-                            iconBg: AppColors.badgeBg,
-                            iconColor: AppColors.badgeGreen,
-                            icon: Icons.verified_rounded,
-                            title: 'Pembayaran parkir berhasil',
-                            description:
-                                'Tagihan parkir sebesar ${t.formattedParkingFee} (${t.accumulatedHours} jam) '
-                                'untuk ${t.vehicleName} ${t.plateNumber} telah lunas. '
-                                'Petugas valet (${t.valetOfficerName}) sedang mengantar kendaraan Anda ke ${t.pickupLobby}.',
+                            iconBg: AppColors.navPillBg,
+                            iconColor: AppColors.navActive,
+                            icon: Icons.timer_outlined,
+                            title: t.isActive
+                                ? 'Sesi parkir aktif • ${t.plateNumber}'
+                                : 'Sesi parkir telah selesai',
+                            description: t.isActive
+                                ? 'Kuota parkir prabayar ${t.bookedHours} jam untuk ${t.vehicleName} ${t.plateNumber} aktif '
+                                    'hingga ${t.expiresAtText}. Biaya extend ${t.formattedExtendHourlyRate}/jam, sedangkan biaya akumulasi '
+                                    '(${t.formattedOvertimeHourlyRate}/jam) berlaku jika melewati batas waktu tanpa extend.'
+                                : 'Sesi parkir untuk ${t.vehicleName} ${t.plateNumber} di ${t.locationName} '
+                                    'telah selesai dengan total durasi ${t.liveStopwatchText} (${t.accumulatedHours} jam).',
+                            showLocationBanner: true,
                             ticket: t,
-                            metaLabel: 'Total transaksi selesai',
-                            metaValue: t.formattedGrandTotal,
-                            buttonLabel: 'Lihat status kendaraan',
-                            onButtonTap: _openPantau,
+                            metaLabel: t.isActive
+                                ? (t.isOvertime
+                                      ? 'Akumulasi tambahan'
+                                      : 'Sisa kuota (${t.bookedHours} jam prabayar)')
+                                : 'Total biaya (${t.accumulatedHours} jam)',
+                            metaValue: t.isActive
+                                ? (t.isOvertime
+                                      ? '+${t.overtimeStopwatchText} • ${t.formattedOvertimeFee}'
+                                      : '${t.countdownText} • Lunas')
+                                : '${t.liveStopwatchText} • ${t.formattedGrandTotal}',
+                            buttonLabel: t.isActive
+                                ? 'Buka tiket & ambil mobil'
+                                : 'Lihat detail perjalanan',
+                            onButtonTap: () =>
+                                t.isActive ? _openAmbil(t) : _openPantau(t),
                           ),
                           const SizedBox(height: 16),
                         ],
-                        _NotificationCard(
-                          iconBg: AppColors.navPillBg,
-                          iconColor: AppColors.navActive,
-                          icon: Icons.timer_outlined,
-                          title: t.isActive
-                              ? 'Sesi parkir sedang berlangsung'
-                              : 'Sesi parkir telah selesai',
-                          description: t.isActive
-                              ? 'Durasi parkir untuk ${t.vehicleName} ${t.plateNumber} tercatat '
-                                  'secara otomatis (${t.liveStopwatchText}). Tarif parkir gedung berlaku '
-                                  '${t.formattedHourlyRate}/jam dan dibayarkan saat pengambilan kendaraan.'
-                              : 'Sesi parkir untuk ${t.vehicleName} ${t.plateNumber} di ${t.locationName} '
-                                  'telah selesai dengan durasi akhir ${t.liveStopwatchText} (${t.accumulatedHours} jam).',
-                          showLocationBanner: true,
-                          ticket: t,
-                          metaLabel:
-                              'Durasi & biaya parkir (${t.accumulatedHours} jam)',
-                          metaValue:
-                              '${t.liveStopwatchText} • ${t.formattedParkingFee}',
-                          buttonLabel: t.isActive
-                              ? 'Ambil kendaraan'
-                              : 'Lihat detail perjalanan',
-                          onButtonTap: t.isActive ? _openAmbil : _openPantau,
-                        ),
-                        const SizedBox(height: 14),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
@@ -214,37 +280,40 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
                           ],
                         ),
                         const SizedBox(height: 14),
-                        _NotificationCard(
-                          iconBg: AppColors.navPillBg,
-                          iconColor: AppColors.navActive,
-                          icon: Icons.verified_user_outlined,
-                          title: 'Kendaraan terparkir aman',
-                          description:
-                              '${t.vehicleName} ${t.plateNumber} telah terparkir '
-                              'dengan aman di area ${t.parkingArea}. Anda dapat beraktivitas '
-                              'dengan tenang dan memantau status kendaraan kapan saja.',
-                          ticket: t,
-                          metaLabel: 'Lokasi slot & tarif gedung',
-                          metaValue:
-                              '${t.shortSlot} • ${t.formattedHourlyRate}/jam',
-                          buttonLabel: 'Pantau kendaraan',
-                          onButtonTap: _openPantau,
-                        ),
-                        const SizedBox(height: 16),
-                        _NotificationCard(
-                          iconBg: AppColors.navPillBg,
-                          iconColor: AppColors.navActive,
-                          icon: Icons.directions_car_outlined,
-                          title: 'Kendaraan diterima petugas valet',
-                          description:
-                              '${t.vehicleName} ${t.plateNumber} telah diserahkan kepada '
-                              'petugas valet resmi (${t.valetOfficerName}). Pembayaran layanan valet sebesar ${t.valetFee} telah dikonfirmasi.',
-                          ticket: t,
-                          metaLabel: 'Waktu serah terima',
-                          metaValue: '${t.startHour} WIB • Valet ${t.valetFee}',
-                          buttonLabel: 'Pantau kendaraan',
-                          onButtonTap: _openPantau,
-                        ),
+                        for (final t in ticketsToShow) ...[
+                          _NotificationCard(
+                            iconBg: AppColors.navPillBg,
+                            iconColor: AppColors.navActive,
+                            icon: Icons.verified_user_outlined,
+                            title: 'Kendaraan terparkir aman • ${t.plateNumber}',
+                            description:
+                                '${t.vehicleName} ${t.plateNumber} telah terparkir '
+                                'dengan aman di area ${t.parkingArea}. Anda dapat beraktivitas '
+                                'dengan tenang dan memantau status kendaraan kapan saja.',
+                            ticket: t,
+                            metaLabel: 'Lokasi slot & kuota prabayar',
+                            metaValue:
+                                '${t.shortSlot} • ${t.bookedHours} jam (${t.formattedHourlyRate}/jam)',
+                            buttonLabel: 'Pantau kendaraan',
+                            onButtonTap: () => _openPantau(t),
+                          ),
+                          const SizedBox(height: 16),
+                          _NotificationCard(
+                            iconBg: AppColors.navPillBg,
+                            iconColor: AppColors.navActive,
+                            icon: Icons.directions_car_outlined,
+                            title: 'Kendaraan diterima petugas valet • ${t.plateNumber}',
+                            description:
+                                '${t.vehicleName} ${t.plateNumber} telah diserahkan kepada '
+                                'petugas valet resmi (${t.valetOfficerName}). Pembayaran layanan valet sebesar ${t.valetFee} telah dikonfirmasi.',
+                            ticket: t,
+                            metaLabel: 'Waktu serah terima',
+                            metaValue: '${t.startHour} WIB • Valet ${t.valetFee}',
+                            buttonLabel: 'Pantau kendaraan',
+                            onButtonTap: () => _openPantau(t),
+                          ),
+                          const SizedBox(height: 16),
+                        ],
                       ],
                     ],
                   ),

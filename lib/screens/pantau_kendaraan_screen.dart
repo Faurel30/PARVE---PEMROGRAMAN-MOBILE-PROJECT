@@ -8,6 +8,7 @@ import '../widgets/booking_step_header.dart';
 import '../widgets/ticket_card.dart';
 import '../widgets/vehicle_illustration.dart';
 import 'ambil_kendaraan_screen.dart';
+import 'extend_waktu_screen.dart';
 import 'konfirmasi_terima_mobil_screen.dart';
 
 class PantauKendaraanScreen extends StatefulWidget {
@@ -60,23 +61,41 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
 
   void _updateTicket(ParkingTicket updated) {
     setState(() => _ticket = updated);
-    AuthStore.activeTicket = updated;
+    AuthStore.upsertActiveTicket(updated);
     widget.onTicketUpdated?.call(updated);
   }
 
-  /// Simulasi percepat / reset timer agar user mudah menguji kenaikan akumulasi jam
-  void _adjustElapsedSimulation(Duration offset, {bool resetToZero = false}) {
+  void _simulateRemaining(Duration? targetRemaining, {Duration? overtime}) {
     if (_ticket.frozenElapsedSeconds != null) return;
-    final currentStart = _ticket.parkingStartedAt ?? DateTime.now();
-    final newStart = resetToZero
-        ? DateTime.now()
-        : currentStart.subtract(offset);
-    _updateTicket(
-      _ticket.copyWith(
-        parkingStartedAt: newStart,
-        parkingHours: _ticket.accumulatedHours,
-      ),
-    );
+    final totalAllowed = Duration(hours: _ticket.bookedHours);
+    DateTime newStart;
+    if (overtime != null) {
+      newStart = DateTime.now().subtract(totalAllowed + overtime);
+    } else if (targetRemaining != null) {
+      final elapsed = totalAllowed - targetRemaining;
+      newStart = DateTime.now().subtract(
+        elapsed.isNegative ? Duration.zero : elapsed,
+      );
+    } else {
+      newStart = DateTime.now();
+    }
+    _updateTicket(_ticket.copyWith(parkingStartedAt: newStart));
+    if (_ticket.isExpiringSoon) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              'Peringatan: Sisa waktu parkir kurang dari 30 menit (${_ticket.remainingShortText}).',
+            ),
+            action: SnackBarAction(
+              label: 'Extend',
+              textColor: AppColors.goldButton,
+              onPressed: _openExtendWaktu,
+            ),
+          ),
+        );
+    }
   }
 
   void _cycleVehicleCategory() {
@@ -140,6 +159,21 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _openExtendWaktu() async {
+    final updated = await Navigator.push<ParkingTicket>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ExtendWaktuScreen(
+          ticket: _ticket,
+          onTicketUpdated: _updateTicket,
+        ),
+      ),
+    );
+    if (updated != null && mounted) {
+      _updateTicket(updated);
+    }
   }
 
   Future<void> _openAmbilKendaraan() async {
@@ -219,7 +253,9 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
                     : Icons.directions_car_outlined,
                 label: _ticket.isPickupRequested
                     ? 'Konfirmasi Penerimaan Mobil'
-                    : 'Ambil kendaraan · ${_ticket.formattedParkingFee}',
+                    : (_ticket.dueAtPickupFee > 0
+                          ? 'Ambil kendaraan · ${_ticket.formattedDueAtPickupFee}'
+                          : 'Ambil kendaraan · Lunas'),
                 onTap: _ticket.isPickupRequested
                     ? _openKonfirmasiTerimaMobil
                     : _openAmbilKendaraan,
@@ -246,9 +282,13 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
             ),
             const SizedBox(width: 4),
             Text(
-              'Timer aktif • ${_ticket.liveStopwatchText}',
+              _ticket.isOvertime
+                  ? 'Lewat batas • +${_ticket.overtimeStopwatchText}'
+                  : 'Sisa waktu • ${_ticket.countdownText}',
               style: TextStyle(
-                color: AppColors.navActive,
+                color: _ticket.isOvertime
+                    ? const Color(0xFFD93838)
+                    : AppColors.navActive,
                 fontSize: 11.5,
                 fontWeight: FontWeight.w700,
               ),
@@ -426,6 +466,16 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
 
   Widget _buildLiveTimerAccumulationBanner(int accHours) {
     final isLocked = _ticket.frozenElapsedSeconds != null;
+    final isOvertime = _ticket.isOvertime;
+    final isWarning = _ticket.isExpiringSoon;
+    final dotColor = isLocked
+        ? AppColors.goldText
+        : (isOvertime
+              ? const Color(0xFFFF7B7B)
+              : (isWarning
+                    ? const Color(0xFFF5BE44)
+                    : const Color(0xFF67D49B)));
+
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -444,9 +494,7 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
                     width: 8,
                     height: 8,
                     decoration: BoxDecoration(
-                      color: isLocked
-                          ? AppColors.goldText
-                          : const Color(0xFF67D49B),
+                      color: dotColor,
                       shape: BoxShape.circle,
                     ),
                   ),
@@ -454,9 +502,15 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
                   Text(
                     isLocked
                         ? 'TIMER SELESAI DIHITUNG'
-                        : 'TIMER PARKIR BERJALAN',
-                    style: const TextStyle(
-                      color: Color(0xFFB5B8B2),
+                        : (isOvertime
+                              ? 'WAKTU HABIS • AKUMULASI'
+                              : (isWarning
+                                    ? 'SISA KURANG DARI 30 MENIT'
+                                    : 'COUNTDOWN PARKIR AKTIF')),
+                    style: TextStyle(
+                      color: isOvertime || isWarning
+                          ? dotColor
+                          : const Color(0xFFB5B8B2),
                       fontSize: 10.5,
                       fontWeight: FontWeight.w700,
                       letterSpacing: 0.6,
@@ -465,7 +519,7 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
                 ],
               ),
               Text(
-                '${_ticket.formattedHourlyRate} / jam',
+                'Kuota ${_ticket.bookedHours} jam',
                 style: const TextStyle(
                   color: AppColors.goldText,
                   fontSize: 11.5,
@@ -483,7 +537,9 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    _ticket.liveStopwatchText,
+                    isOvertime
+                        ? '+${_ticket.overtimeStopwatchText}'
+                        : _ticket.countdownText,
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 25,
@@ -494,7 +550,9 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'Dibulatkan $accHours jam × ${_ticket.formattedHourlyRate}',
+                    isOvertime
+                        ? 'Overtime +${_ticket.overtimeHours} jam × ${_ticket.formattedOvertimeHourlyRate}'
+                        : 'Berakhir pukul ${_ticket.expiresAtText}',
                     style: const TextStyle(
                       color: Color(0xFFA0A39E),
                       fontSize: 11.4,
@@ -505,19 +563,21 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  const Text(
-                    'Akumulasi parkir',
-                    style: TextStyle(
+                  Text(
+                    isOvertime ? 'Biaya akumulasi' : 'Status',
+                    style: const TextStyle(
                       color: Color(0xFFA0A39E),
                       fontSize: 11.0,
                     ),
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    _ticket.formattedParkingFee,
-                    style: const TextStyle(
-                      color: AppColors.goldText,
-                      fontSize: 20,
+                    isOvertime ? _ticket.formattedOvertimeFee : 'Lunas',
+                    style: TextStyle(
+                      color: isOvertime
+                          ? const Color(0xFFFF7B7B)
+                          : AppColors.goldText,
+                      fontSize: 18,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -525,7 +585,57 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
               ),
             ],
           ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(5),
+            child: LinearProgressIndicator(
+              value: _ticket.countdownProgress,
+              minHeight: 4.5,
+              backgroundColor: Colors.white.withValues(alpha: 0.12),
+              valueColor: AlwaysStoppedAnimation<Color>(dotColor),
+            ),
+          ),
           if (!isLocked) ...[
+            const SizedBox(height: 11),
+            Row(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    onTap: _openExtendWaktu,
+                    child: Container(
+                      height: 36,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: AppColors.goldButton.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(
+                          color: AppColors.goldText.withValues(alpha: 0.5),
+                        ),
+                      ),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.more_time_rounded,
+                            size: 15,
+                            color: AppColors.goldText,
+                          ),
+                          SizedBox(width: 6),
+                          Text(
+                            'Extend waktu parkir',
+                            style: TextStyle(
+                              color: AppColors.goldText,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 10),
               child: Divider(height: 1, thickness: 1, color: Color(0xFF343832)),
@@ -542,24 +652,20 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
                 ),
                 const SizedBox(width: 8),
                 _buildSimButton(
-                  label: 'Mulai 00:00',
-                  onTap: () => _adjustElapsedSimulation(
-                    Duration.zero,
-                    resetToZero: true,
-                  ),
+                  label: 'Reset',
+                  onTap: () => _simulateRemaining(null),
                 ),
                 const SizedBox(width: 6),
                 _buildSimButton(
-                  label: '+30 mnt',
-                  onTap: () => _adjustElapsedSimulation(
-                    const Duration(minutes: 30),
-                  ),
+                  label: 'Sisa 25 mnt',
+                  onTap: () => _simulateRemaining(const Duration(minutes: 25)),
                 ),
                 const SizedBox(width: 6),
                 _buildSimButton(
-                  label: '+1 jam',
-                  onTap: () => _adjustElapsedSimulation(
-                    const Duration(hours: 1),
+                  label: '+1 jam lewat',
+                  onTap: () => _simulateRemaining(
+                    null,
+                    overtime: const Duration(minutes: 15),
                   ),
                 ),
               ],

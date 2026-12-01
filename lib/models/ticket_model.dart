@@ -15,7 +15,10 @@ class VehicleJourneyStep {
 
 class ParkingTicket {
   static const int defaultHourlyRate = 5000;
+  static const int defaultExtendHourlyRate = 15000;
+  static const int defaultOvertimeHourlyRate = 20000;
   static const int defaultValetFee = 35000;
+  static const int warningThresholdSeconds = 30 * 60; // 30 menit
 
   final String ticketCode;
   final String userName;
@@ -33,7 +36,11 @@ class ParkingTicket {
   final String startHour;
   final String pickupTime;
   final int parkingHours;
+  final int bookedHours;
+  final int extendedHours;
   final int hourlyRate;
+  final int extendHourlyRate;
+  final int overtimeHourlyRate;
   final int valetFeeAmount;
   final int walletBalance;
   final String parkingArea;
@@ -65,7 +72,11 @@ class ParkingTicket {
     this.startHour = '13.00',
     this.pickupTime = '14.55 WIB',
     this.parkingHours = 2,
+    this.bookedHours = 2,
+    this.extendedHours = 0,
     this.hourlyRate = defaultHourlyRate,
+    this.extendHourlyRate = defaultExtendHourlyRate,
+    this.overtimeHourlyRate = defaultOvertimeHourlyRate,
     this.valetFeeAmount = defaultValetFee,
     this.walletBalance = 205000,
     required this.parkingArea,
@@ -81,7 +92,7 @@ class ParkingTicket {
     this.frozenElapsedSeconds,
   });
 
-  /// Total detik parkir yang sudah berjalan secara real-time (atau terkunci saat selesai dibayar)
+  /// Total detik parkir yang sudah berjalan secara real-time (atau terkunci saat diambil)
   int get liveElapsedSeconds {
     if (frozenElapsedSeconds != null) {
       return frozenElapsedSeconds!;
@@ -93,14 +104,58 @@ class ParkingTicket {
     return parkingHours * 3600;
   }
 
-  /// Format stopwatch HH:MM:SS secara real-time (contoh: "01:30:14")
-  String get liveStopwatchText {
-    final total = liveElapsedSeconds;
-    final h = (total ~/ 3600).toString().padLeft(2, '0');
-    final m = ((total % 3600) ~/ 60).toString().padLeft(2, '0');
-    final s = (total % 60).toString().padLeft(2, '0');
+  /// Total kuota detik parkir yang sudah dibayar di awal + extend
+  int get totalAllowedSeconds => (bookedHours < 1 ? 1 : bookedHours) * 3600;
+
+  /// Sisa detik waktu parkir (countdown menuju 0)
+  int get remainingSeconds {
+    final rem = totalAllowedSeconds - liveElapsedSeconds;
+    return rem > 0 ? rem : 0;
+  }
+
+  /// Detik kelebihan waktu (overtime) jika user tidak extend dan melewati batas waktu
+  int get overtimeSeconds {
+    final over = liveElapsedSeconds - totalAllowedSeconds;
+    return over > 0 ? over : 0;
+  }
+
+  /// True jika waktu parkir prabayar sudah habis dan masuk ke biaya akumulasi
+  bool get isOvertime => overtimeSeconds > 0;
+
+  /// True jika sisa waktu parkir <= 30 menit dan belum overtime
+  bool get isExpiringSoon =>
+      isActive &&
+      !isPickupRequested &&
+      !isOvertime &&
+      remainingSeconds <= warningThresholdSeconds;
+
+  /// Sisa menit parkir dibulatkan ke atas (untuk teks peringatan)
+  int get remainingMinutes =>
+      remainingSeconds <= 0 ? 0 : (remainingSeconds / 60).ceil();
+
+  /// Rasio sisa waktu (1.0 penuh -> 0.0 habis) untuk progress bar
+  double get countdownProgress {
+    if (totalAllowedSeconds <= 0) return 0;
+    return (remainingSeconds / totalAllowedSeconds).clamp(0.0, 1.0);
+  }
+
+  /// Format HH:MM:SS untuk detik tertentu
+  static String formatHms(int totalSeconds) {
+    final safe = totalSeconds < 0 ? 0 : totalSeconds;
+    final h = (safe ~/ 3600).toString().padLeft(2, '0');
+    final m = ((safe % 3600) ~/ 60).toString().padLeft(2, '0');
+    final s = (safe % 60).toString().padLeft(2, '0');
     return '$h:$m:$s';
   }
+
+  /// Format countdown sisa waktu HH:MM:SS (contoh: "01:45:20")
+  String get countdownText => formatHms(remainingSeconds);
+
+  /// Format durasi kelebihan waktu (overtime) HH:MM:SS
+  String get overtimeStopwatchText => formatHms(overtimeSeconds);
+
+  /// Format stopwatch durasi berjalan HH:MM:SS
+  String get liveStopwatchText => formatHms(liveElapsedSeconds);
 
   /// Format teks durasi berjalan secara real-time (contoh: "1 jam 30 menit 14d")
   String get liveDurationText {
@@ -120,23 +175,84 @@ class ParkingTicket {
     return '$s detik';
   }
 
-  /// Akumulasi jam parkir (dibulatkan ke atas per jam berjalan, minimal 1 jam)
+  /// Format ringkas sisa waktu (contoh: "1 jam 42 mnt" atau "25 mnt 10d")
+  String get remainingShortText {
+    if (isOvertime) return 'Waktu habis';
+    final total = remainingSeconds;
+    final h = total ~/ 3600;
+    final m = (total % 3600) ~/ 60;
+    final s = total % 60;
+    if (h > 0) {
+      return '$h jam $m mnt';
+    }
+    if (m > 0) {
+      return '$m mnt ${s}d';
+    }
+    return '$s detik';
+  }
+
+  /// Jam berakhir kuota parkir prabayar (contoh: "17.30 WIB")
+  String get expiresAtText {
+    final base = parkingStartedAt ?? DateTime.now();
+    final exp = base.add(Duration(hours: bookedHours < 1 ? 1 : bookedHours));
+    final hh = exp.hour.toString().padLeft(2, '0');
+    final mm = exp.minute.toString().padLeft(2, '0');
+    return '$hh.$mm WIB';
+  }
+
+  /// Jumlah jam kelebihan waktu (overtime) yang masuk ke biaya akumulasi
+  int get overtimeHours {
+    if (overtimeSeconds <= 0) return 0;
+    return (overtimeSeconds / 3600).ceil();
+  }
+
+  /// Jumlah jam parkir awal yang dipilih saat pemesanan valet
+  int get initialBookedHours {
+    final init = bookedHours - extendedHours;
+    return init < 1 ? 1 : init;
+  }
+
+  /// Biaya parkir awal prabayar (Rp5.000/jam)
+  int get initialParkingFee => initialBookedHours * hourlyRate;
+
+  /// Biaya perpanjangan / extend waktu parkir (Rp15.000/jam)
+  int get extendedParkingFee =>
+      (extendedHours < 0 ? 0 : extendedHours) * extendHourlyRate;
+
+  /// Total biaya parkir prabayar (awal + extend) yang sudah lunas
+  int get prepaidParkingFee => initialParkingFee + extendedParkingFee;
+
+  /// Biaya akumulasi tambahan akibat melewati waktu tanpa extend (Rp20.000/jam, Rp0 jika masih dalam kuota)
+  int get overtimeFee => overtimeHours * overtimeHourlyRate;
+
+  /// Sisa tagihan yang perlu dibayar saat pengambilan mobil (hanya biaya akumulasi overtime)
+  int get dueAtPickupFee => overtimeFee;
+
+  /// Total jam parkir keseluruhan (prabayar + overtime akumulasi)
   int get accumulatedHours {
     if (!isActive && parkingStartedAt == null && frozenElapsedSeconds == null) {
       return parkingHours < 1 ? 1 : parkingHours;
     }
-    final total = liveElapsedSeconds;
-    if (total <= 0) return 1;
-    final hours = (total / 3600).ceil();
-    return hours < 1 ? 1 : hours;
+    return (bookedHours < 1 ? 1 : bookedHours) + overtimeHours;
   }
 
-  int get totalParkingFee => accumulatedHours * hourlyRate;
+  /// Total biaya parkir keseluruhan (prabayar + extend + akumulasi overtime)
+  int get totalParkingFee => prepaidParkingFee + overtimeFee;
+
+  /// Total keseluruhan transaksi (valet + seluruh biaya parkir)
   int get grandTotalFee => valetFeeAmount + totalParkingFee;
-  int get remainingWalletBalance => walletBalance - totalParkingFee;
+
+  int get remainingWalletBalance => walletBalance - dueAtPickupFee;
 
   String get valetFee => formatRupiah(valetFeeAmount);
   String get formattedHourlyRate => formatRupiah(hourlyRate);
+  String get formattedExtendHourlyRate => formatRupiah(extendHourlyRate);
+  String get formattedOvertimeHourlyRate => formatRupiah(overtimeHourlyRate);
+  String get formattedInitialParkingFee => formatRupiah(initialParkingFee);
+  String get formattedExtendedParkingFee => formatRupiah(extendedParkingFee);
+  String get formattedPrepaidParkingFee => formatRupiah(prepaidParkingFee);
+  String get formattedOvertimeFee => formatRupiah(overtimeFee);
+  String get formattedDueAtPickupFee => formatRupiah(dueAtPickupFee);
   String get formattedParkingFee => formatRupiah(totalParkingFee);
   String get formattedGrandTotal => formatRupiah(grandTotalFee);
   String get formattedWalletBalance => formatRupiah(walletBalance);
@@ -150,8 +266,11 @@ class ParkingTicket {
   String get valetFirstName => valetOfficerName.split(' ').first;
 
   String get endHour {
-    final startH = int.tryParse(startHour.split('.').first) ?? 13;
-    return '${startH + accumulatedHours}.00';
+    final parts = startHour.split('.');
+    final startH = int.tryParse(parts.first) ?? 13;
+    final startM = parts.length > 1 ? parts[1].padLeft(2, '0') : '00';
+    final totalH = (startH + accumulatedHours) % 24;
+    return '${totalH.toString().padLeft(2, '0')}.$startM';
   }
 
   static String formatRupiah(int amount) {
@@ -183,6 +302,8 @@ class ParkingTicket {
     String? startHour,
     String? pickupTime,
     int? parkingHours,
+    int? bookedHours,
+    int? extendedHours,
     int? walletBalance,
     String? parkingArea,
     String? shortSlot,
@@ -214,7 +335,11 @@ class ParkingTicket {
       startHour: startHour ?? this.startHour,
       pickupTime: pickupTime ?? this.pickupTime,
       parkingHours: parkingHours ?? this.parkingHours,
+      bookedHours: bookedHours ?? this.bookedHours,
+      extendedHours: extendedHours ?? this.extendedHours,
       hourlyRate: hourlyRate,
+      extendHourlyRate: extendHourlyRate,
+      overtimeHourlyRate: overtimeHourlyRate,
       valetFeeAmount: valetFeeAmount,
       walletBalance: walletBalance ?? this.walletBalance,
       parkingArea: parkingArea ?? this.parkingArea,
@@ -264,6 +389,8 @@ class ParkingTicket {
     startHour: '13.00',
     pickupTime: '14.55 WIB',
     parkingHours: 2,
+    bookedHours: 2,
+    extendedHours: 0,
     hourlyRate: 5000,
     valetFeeAmount: 35000,
     walletBalance: 205000,
@@ -297,9 +424,11 @@ class ParkingTicket {
     );
   }
 
-  /// Membuat tiket aktif awal dengan timer real-time berjalan (sudah berjalan 1 jam 30 menit)
+  /// Membuat tiket aktif awal dengan countdown berjalan (sisa ~30 menit untuk demo)
   static ParkingTicket createInitialSampleActive() {
     return sampleActive.copyWith(
+      bookedHours: 2,
+      extendedHours: 0,
       parkingStartedAt: DateTime.now().subtract(
         const Duration(hours: 1, minutes: 30, seconds: 12),
       ),
@@ -317,6 +446,7 @@ class ParkingTicket {
       vehicleSize: VehicleSize.medium,
       entryTime: '2 Okt 2026 • 18.30',
       parkingHours: 3,
+      bookedHours: 3,
       parkingArea: 'P2 • Valet Zone B',
       shortSlot: 'P2 B-04',
       currentDuration: '2 jam 15 menit',
@@ -335,6 +465,7 @@ class ParkingTicket {
       vehicleSize: VehicleSize.small,
       entryTime: '25 Sep 2026 • 11.15',
       parkingHours: 2,
+      bookedHours: 2,
       parkingArea: 'Lobby Utama • A-04',
       shortSlot: 'L1 A-04',
       currentDuration: '1 jam 45 menit',

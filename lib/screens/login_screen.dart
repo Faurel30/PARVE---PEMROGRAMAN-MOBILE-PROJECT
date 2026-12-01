@@ -27,21 +27,14 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _isEmailMode = false;
   bool _obscurePassword = true;
 
-  late final UserAccount? _latestAccount = AuthStore.registeredUsers.isNotEmpty
-      ? AuthStore.registeredUsers.last
-      : null;
-
   late final TextEditingController _phoneController = TextEditingController(
-    text: widget.initialPhone ?? _latestAccount?.phone ?? '+62 812 3456 7890',
+    text: widget.initialPhone ?? '',
   );
   late final TextEditingController _emailController = TextEditingController(
-    text:
-        widget.initialEmail ??
-        _latestAccount?.email ??
-        'dimas.pratama@example.com',
+    text: widget.initialEmail ?? '',
   );
   late final TextEditingController _passwordController = TextEditingController(
-    text: widget.initialPassword ?? _latestAccount?.password ?? 'parve2026',
+    text: widget.initialPassword ?? '',
   );
 
   @override
@@ -186,6 +179,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ParveTextField(
                     label: 'Alamat email',
                     controller: _emailController,
+                    hintText: 'Masukkan alamat email',
                     keyboardType: TextInputType.emailAddress,
                     suffixIcon: Icons.mail_outline_rounded,
                   )
@@ -193,6 +187,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ParveTextField(
                     label: 'Nomor ponsel',
                     controller: _phoneController,
+                    hintText: 'Masukkan nomor ponsel',
                     keyboardType: TextInputType.phone,
                     suffixIcon: Icons.call_outlined,
                   ),
@@ -200,6 +195,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 ParveTextField(
                   label: 'Kata sandi',
                   controller: _passwordController,
+                  hintText: 'Masukkan kata sandi',
                   obscureText: _obscurePassword,
                   suffixIcon: _obscurePassword
                       ? Icons.visibility_off_outlined

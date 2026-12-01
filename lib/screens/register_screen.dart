@@ -14,15 +14,13 @@ class RegisterScreen extends StatefulWidget {
 }
 
 class _RegisterScreenState extends State<RegisterScreen> {
-  final _nameController = TextEditingController(text: 'Dimas Pratama');
-  final _phoneController = TextEditingController(text: '+62 812 3456 7890');
-  final _emailController = TextEditingController(
-    text: 'dimas.pratama@example.com',
-  );
-  final _passwordController = TextEditingController(text: 'parve2026');
+  final _nameController = TextEditingController();
+  final _phoneController = TextEditingController();
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
 
   bool _obscurePassword = true;
-  bool _agreedToTerms = true;
+  bool _agreedToTerms = false;
 
   @override
   void dispose() {
@@ -67,11 +65,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(
-        builder: (context) => LoginScreen(
-          initialPhone: phone,
-          initialEmail: email,
-          initialPassword: password,
-        ),
+        builder: (context) => const LoginScreen(),
       ),
     );
   }
@@ -125,6 +119,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ParveTextField(
                   label: 'Nomor ponsel',
                   controller: _phoneController,
+                  hintText: 'Masukkan nomor ponsel',
                   keyboardType: TextInputType.phone,
                   suffixIcon: Icons.call_outlined,
                 ),
@@ -132,6 +127,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ParveTextField(
                   label: 'Alamat email',
                   controller: _emailController,
+                  hintText: 'Masukkan alamat email',
                   keyboardType: TextInputType.emailAddress,
                   suffixIcon: Icons.mail_outline_rounded,
                 ),
@@ -139,6 +135,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ParveTextField(
                   label: 'Kata sandi',
                   controller: _passwordController,
+                  hintText: 'Masukkan kata sandi',
                   obscureText: _obscurePassword,
                   suffixIcon: _obscurePassword
                       ? Icons.visibility_off_outlined
