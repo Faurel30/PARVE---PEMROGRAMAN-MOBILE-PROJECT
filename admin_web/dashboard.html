@@ -4,12 +4,19 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dashboard Admin — PARVE</title>
-  <link rel="stylesheet" href="css/theme.css" />
-  <link rel="stylesheet" href="css/dashboard.css" />
+  <link rel="stylesheet" href="css/theme.css?v=13" />
+  <link rel="stylesheet" href="css/dashboard.css?v=13" />
 </head>
 <body>
+  <input type="radio" name="parve_nav" id="nav-overview" class="nav-radio" data-section="overview" checked />
+  <input type="radio" name="parve_nav" id="nav-tickets" class="nav-radio" data-section="tickets" />
+  <input type="radio" name="parve_nav" id="nav-malls" class="nav-radio" data-section="malls" />
+  <input type="radio" name="parve_nav" id="nav-transactions" class="nav-radio" data-section="transactions" />
+  <input type="radio" name="parve_nav" id="nav-users" class="nav-radio" data-section="users" />
+  <input type="radio" name="parve_nav" id="nav-settings" class="nav-radio" data-section="settings" />
+  <input type="radio" name="parve_nav" id="nav-database" class="nav-radio" data-section="database" />
+
   <div class="app-layout">
-    <!-- Sidebar -->
     <aside id="sidebar" class="sidebar">
       <div class="sidebar-header">
         <div class="sidebar-brand">
@@ -23,25 +30,16 @@
       </div>
 
       <nav class="sidebar-nav">
-        <button class="nav-item active" data-section="overview" type="button">
-          <span>📊</span> Ringkasan
-        </button>
-        <button class="nav-item" data-section="tickets" type="button">
-          <span>🎫</span> Tiket &amp; Valet Aktif
+        <label for="nav-overview" class="nav-item active" data-section="overview">Ringkasan</label>
+        <label for="nav-tickets" class="nav-item" data-section="tickets">
+          Tiket &amp; Valet Aktif
           <span id="navActiveBadge" class="nav-badge">0</span>
-        </button>
-        <button class="nav-item" data-section="malls" type="button">
-          <span>🏢</span> Lokasi &amp; Slot Mall
-        </button>
-        <button class="nav-item" data-section="transactions" type="button">
-          <span>💳</span> Transaksi &amp; Pembayaran
-        </button>
-        <button class="nav-item" data-section="users" type="button">
-          <span>👥</span> Pengguna &amp; Kendaraan
-        </button>
-        <button class="nav-item" data-section="settings" type="button">
-          <span>⚙️</span> Tarif &amp; Petugas
-        </button>
+        </label>
+        <label for="nav-malls" class="nav-item" data-section="malls">Lokasi &amp; Slot Mall</label>
+        <label for="nav-transactions" class="nav-item" data-section="transactions">Transaksi &amp; Pembayaran</label>
+        <label for="nav-users" class="nav-item" data-section="users">Pengguna &amp; Kendaraan</label>
+        <label for="nav-settings" class="nav-item" data-section="settings">Tarif &amp; Petugas</label>
+        <label for="nav-database" class="nav-item nav-item-bottom" data-section="database">Pengaturan</label>
       </nav>
 
       <div class="sidebar-footer">
@@ -52,13 +50,12 @@
             <div class="admin-role">Super Administrator</div>
           </div>
         </div>
-        <button id="logoutBtn" class="btn btn-outline-light btn-full" type="button">
+        <a href="index.html" id="logoutBtn" class="btn btn-outline-light btn-full" style="text-decoration: none;">
           Keluar
-        </button>
+        </a>
       </div>
     </aside>
 
-    <!-- Main Area -->
     <div class="main-wrapper">
       <header class="topbar">
         <div class="topbar-left">
@@ -70,19 +67,12 @@
         </div>
 
         <div class="topbar-right">
-          <div class="search-box">
-            <input
-              type="search"
-              id="globalSearch"
-              placeholder="Cari kode tiket, plat, mall..."
-            />
-          </div>
           <button id="themeToggleBtn" class="btn btn-subtle" type="button">
-            🌙 Gelap
+            MODE GELAP
           </button>
-          <button id="openNewTicketBtn" class="btn btn-gold" type="button">
-            + Tiket Valet
-          </button>
+          <div class="search-box">
+            <input type="search" id="globalSearch" placeholder="Cari kode tiket, plat, mall..." />
+          </div>
         </div>
       </header>
 
@@ -90,17 +80,14 @@
         <!-- 1. RINGKASAN -->
         <section id="section-overview" class="page-section active">
           <div class="kpi-grid" id="overviewKpis"></div>
-
           <div class="overview-grid">
             <div class="card">
               <div class="card-header">
                 <div>
                   <h3>Okupansi Slot 5 Mall Resmi</h3>
-                  <p class="muted-text">Kapasitas seragam 15 slot/mall • 10.00–22.00 WIB</p>
+                  <p class="muted-text">Ketersediaan slot parkir valet secara real-time</p>
                 </div>
-                <button class="btn btn-subtle btn-sm" data-goto="malls" type="button">
-                  Kelola Mall
-                </button>
+                <label for="nav-malls" class="btn btn-subtle btn-sm" data-goto="malls">Kelola Mall</label>
               </div>
               <div id="overviewMallList" class="mall-mini-list"></div>
             </div>
@@ -111,9 +98,7 @@
                   <h3>Tiket Aktif Terbaru</h3>
                   <p class="muted-text">Stopwatch durasi berjalan real-time</p>
                 </div>
-                <button class="btn btn-subtle btn-sm" data-goto="tickets" type="button">
-                  Lihat Semua
-                </button>
+                <label for="nav-tickets" class="btn btn-subtle btn-sm" data-goto="tickets">Lihat Semua</label>
               </div>
               <div id="overviewRecentTickets" class="recent-list"></div>
             </div>
@@ -126,9 +111,7 @@
             <div class="card-header wrap">
               <div>
                 <h3>Manajemen Tiket Parkir &amp; Valet</h3>
-                <p class="muted-text">
-                  Pantau durasi parkir real-time, perbarui status perjalanan, dan selesaikan pengambilan kendaraan.
-                </p>
+                <p class="muted-text">Pantau durasi parkir real-time, perbarui status, dan selesaikan pengambilan kendaraan.</p>
               </div>
               <div class="toolbar">
                 <select id="filterTicketStatus" class="input-select">
@@ -169,11 +152,9 @@
           <div class="section-banner">
             <div>
               <h3>Monitoring Kapasitas Slot Valet</h3>
-              <p class="muted-text">
-                Slot berkurang otomatis saat tiket aktif dibuat dan kembali bertambah saat kendaraan selesai diambil. Anda juga dapat menyesuaikan slot secara manual.
-              </p>
+              <p class="muted-text">Slot tersinkronisasi langsung dengan database Supabase.</p>
             </div>
-            <div id="mallSummaryPill" class="gold-pill">Total 0/75 Terisi</div>
+            <div id="mallSummaryPill" class="gold-pill">Total 0/0 Slot Terisi</div>
           </div>
           <div id="mallsGrid" class="malls-grid"></div>
         </section>
@@ -181,12 +162,11 @@
         <!-- 4. TRANSAKSI & DOMPET -->
         <section id="section-transactions" class="page-section">
           <div class="kpi-grid kpi-3" id="transactionKpis"></div>
-
           <div class="card">
             <div class="card-header wrap">
               <div>
                 <h3>Riwayat Transaksi &amp; Pembayaran</h3>
-                <p class="muted-text">Dompet PARVE, QRIS Midtrans Sandbox, E-Wallet &amp; Virtual Account</p>
+                <p class="muted-text">Data transaksi layanan valet, parkir gedung, dan isi saldo Dompet PARVE.</p>
               </div>
               <div class="toolbar">
                 <select id="filterTrxType" class="input-select">
@@ -206,9 +186,7 @@
                   <option value="BRI">BRI VA</option>
                   <option value="Mandiri">Mandiri VA</option>
                 </select>
-                <button id="exportCsvBtn" class="btn btn-gold btn-sm" type="button">
-                  ⬇ Export CSV
-                </button>
+                <button id="exportCsvBtn" class="btn btn-gold btn-sm" type="button">⬇ Export CSV</button>
               </div>
             </div>
 
@@ -236,7 +214,7 @@
             <div class="card-header">
               <div>
                 <h3>Pengguna &amp; Kendaraan Terdaftar</h3>
-                <p class="muted-text">Kelola data pelanggan, kendaraan utama, dan top-up manual Dompet PARVE.</p>
+                <p class="muted-text">Kelola data pelanggan, kendaraan utama, dan top-up saldo Dompet PARVE.</p>
               </div>
             </div>
 
@@ -258,7 +236,7 @@
           </div>
         </section>
 
-        <!-- 6. PENGATURAN TARIF & PETUGAS -->
+        <!-- 6. TARIF & PETUGAS -->
         <section id="section-settings" class="page-section">
           <div class="settings-grid">
             <div class="card">
@@ -279,34 +257,18 @@
                 </div>
                 <button type="submit" class="btn btn-gold">Simpan Pengaturan Tarif</button>
               </form>
-
-              <hr class="divider" />
-              <div class="danger-zone">
-                <div>
-                  <strong>Reset Data Simulasi</strong>
-                  <p class="muted-text">Kembalikan seluruh data tiket, slot, transaksi, dan tarif ke kondisi awal demo.</p>
-                </div>
-                <button id="resetDemoBtn" class="btn btn-danger btn-sm" type="button">
-                  Reset Data Demo
-                </button>
-              </div>
             </div>
 
             <div class="card">
               <div class="card-header">
                 <div>
                   <h3>Daftar Petugas Valet</h3>
-                  <p class="muted-text">Petugas terverifikasi yang ditugaskan di 5 mall PARVE.</p>
+                  <p class="muted-text">Petugas terverifikasi yang ditugaskan di mall PARVE.</p>
                 </div>
               </div>
 
               <form id="officerForm" class="inline-form">
-                <input
-                  type="text"
-                  id="newOfficerName"
-                  placeholder="Nama petugas baru..."
-                  required
-                />
+                <input type="text" id="newOfficerName" placeholder="Nama petugas baru..." required />
                 <select id="newOfficerMall" class="input-select" required></select>
                 <button type="submit" class="btn btn-gold btn-sm">Tambah</button>
               </form>
@@ -315,67 +277,46 @@
             </div>
           </div>
         </section>
+
+        <!-- 7. PENGATURAN (DATABASE SUPABASE) -->
+        <section id="section-database" class="page-section">
+          <div class="kpi-grid" id="dbTableStats"></div>
+
+          <div class="card">
+            <div class="card-header wrap">
+              <div>
+                <h3>Koneksi &amp; Konfigurasi Database Supabase</h3>
+                <p class="muted-text">
+                  Kelola kredensial koneksi REST API dan sinkronisasi data antara Admin Web dengan 5 tabel utama Supabase (<code>malls</code>, <code>tickets</code>, <code>wallet_transactions</code>, <code>profiles</code>, <code>vehicles</code>).
+                </p>
+              </div>
+              <span id="supabaseDetailBadge" class="badge badge-gold">Menghubungkan...</span>
+            </div>
+
+            <form id="supabaseConfigForm" class="stack-form">
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="inputSupabaseUrl">Supabase Project URL</label>
+                  <input type="text" id="inputSupabaseUrl" placeholder="https://xyzcompany.supabase.co" required />
+                </div>
+                <div class="form-group">
+                  <label for="inputSupabaseKey">Supabase Publishable / Anon Key</label>
+                  <input type="password" id="inputSupabaseKey" placeholder="sb_publishable_..." required />
+                </div>
+              </div>
+
+              <p id="supabaseStatusText" class="muted-text">Status: Memeriksa koneksi ke database...</p>
+
+              <div class="action-group">
+                <button type="submit" class="btn btn-gold">Simpan &amp; Hubungkan Database</button>
+                <button type="button" id="btnPullSupabase" class="btn btn-subtle">Pull Data dari Database</button>
+                <button type="button" id="btnPushSupabase" class="btn btn-subtle">Push Data Mall ke Database</button>
+                <button type="button" id="btnDisconnectSupabase" class="btn btn-danger btn-sm">Putuskan Koneksi</button>
+              </div>
+            </form>
+          </div>
+        </section>
       </main>
-    </div>
-  </div>
-
-  <!-- MODAL: TAMBAH TIKET VALET BARU -->
-  <div id="ticketModal" class="modal-backdrop hidden">
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3>Buat Tiket Valet Baru</h3>
-        <button class="icon-btn" data-close-modal="ticketModal" type="button">✕</button>
-      </div>
-      <form id="newTicketForm" class="stack-form">
-        <div class="form-row">
-          <div class="form-group">
-            <label for="ntCustomer">Nama Pelanggan</label>
-            <input type="text" id="ntCustomer" placeholder="Contoh: Dimas Pratama" required />
-          </div>
-          <div class="form-group">
-            <label for="ntMall">Lokasi Mall</label>
-            <select id="ntMall" required></select>
-          </div>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label for="ntVehicle">Nama Kendaraan</label>
-            <input type="text" id="ntVehicle" placeholder="Contoh: Toyota Veloz" required />
-          </div>
-          <div class="form-group">
-            <label for="ntPlate">Plat Nomor</label>
-            <input type="text" id="ntPlate" placeholder="Contoh: B 2148 SJD" required />
-          </div>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label for="ntSpecs">Warna &amp; Tahun</label>
-            <input type="text" id="ntSpecs" placeholder="Contoh: Putih • 2024" value="Putih • 2024" required />
-          </div>
-          <div class="form-group">
-            <label for="ntOfficer">Petugas Valet</label>
-            <select id="ntOfficer" required></select>
-          </div>
-        </div>
-        <div class="form-group">
-          <label for="ntPayment">Metode Pembayaran Valet (Dibayar di Muka)</label>
-          <select id="ntPayment" required>
-            <option value="Dompet PARVE">Dompet PARVE</option>
-            <option value="QRIS">QRIS (Midtrans Sandbox)</option>
-            <option value="GoPay">GoPay</option>
-            <option value="ShopeePay">ShopeePay</option>
-            <option value="OVO">OVO</option>
-            <option value="BCA">Bank BCA (VA)</option>
-            <option value="BRI">Bank BRI (VA)</option>
-            <option value="Mandiri">Bank Mandiri (VA)</option>
-          </select>
-        </div>
-
-        <div class="modal-footer">
-          <button class="btn btn-subtle" data-close-modal="ticketModal" type="button">Batal</button>
-          <button class="btn btn-gold" type="submit">Simpan &amp; Terbitkan Tiket</button>
-        </div>
-      </form>
     </div>
   </div>
 
@@ -425,11 +366,10 @@
     </div>
   </div>
 
-  <!-- TOAST CONTAINER -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="js/store.js"></script>
-  <script src="js/auth.js"></script>
-  <script src="js/dashboard.js"></script>
+  <script src="js/supabase-config.js?v=14"></script>
+  <script src="js/store.js?v=14"></script>
+  <script src="js/dashboard.js?v=14"></script>
 </body>
 </html>

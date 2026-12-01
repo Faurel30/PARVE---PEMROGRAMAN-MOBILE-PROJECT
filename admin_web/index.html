@@ -3,13 +3,24 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Login Admin — PARVE Parkir &amp; Valet Digital</title>
-  <link rel="stylesheet" href="css/theme.css" />
-  <link rel="stylesheet" href="css/login.css" />
+  <title>Login &amp; Register Admin — PARVE Parkir &amp; Valet Digital</title>
+  <script>
+    // Jika form sudah ter-submit ke index.html?email=..., langsung arahkan ke dashboard.html
+    if (
+      window.location.search.indexOf("email=") !== -1 ||
+      window.location.search.indexOf("regEmail=") !== -1 ||
+      window.location.hash === "#dashboard" ||
+      window.location.hash === "#logged_in"
+    ) {
+      window.location.replace("dashboard.html" + window.location.search);
+    }
+  </script>
+  <link rel="stylesheet" href="css/theme.css?v=3" />
+  <link rel="stylesheet" href="css/login.css?v=3" />
 </head>
 <body class="login-page">
-  <button id="themeToggleBtn" class="theme-fab" type="button" title="Ubah Tema">
-    🌙 Mode Gelap
+  <button id="loginThemeToggleBtn" class="theme-fab" type="button" title="Ubah Tema">
+    MODE GELAP
   </button>
 
   <main class="login-wrapper">
@@ -42,12 +53,34 @@
 
     <section class="login-form-panel">
       <div class="login-card">
-        <div class="login-header">
-          <h2>Masuk Panel Admin</h2>
-          <p>Gunakan akun administrator PARVE untuk melanjutkan.</p>
+        <div class="auth-tabs" role="tablist">
+          <button
+            type="button"
+            class="auth-tab active"
+            id="tabBtnLogin"
+            onclick="document.getElementById('loginForm').classList.remove('hidden');document.getElementById('registerForm').classList.add('hidden');this.classList.add('active');document.getElementById('tabBtnRegister').classList.remove('active');"
+          >
+            Masuk (Login)
+          </button>
+          <button
+            type="button"
+            class="auth-tab"
+            id="tabBtnRegister"
+            onclick="document.getElementById('registerForm').classList.remove('hidden');document.getElementById('loginForm').classList.add('hidden');this.classList.add('active');document.getElementById('tabBtnLogin').classList.remove('active');"
+          >
+            Daftar (Register)
+          </button>
         </div>
 
-        <form id="loginForm" novalidate>
+        <div class="login-header">
+          <h2 id="authHeaderTitle">Masuk Panel Admin</h2>
+          <p id="authHeaderDesc">
+            Klik Masuk ke Dashboard untuk langsung membuka panel admin PARVE.
+          </p>
+        </div>
+
+        <!-- FORM LOGIN: Langsung mengarah ke dashboard.html tanpa dicegat authentication JS -->
+        <form id="loginForm" class="auth-form" action="dashboard.html" method="get" novalidate>
           <div class="form-group">
             <label for="email">Email Administrator</label>
             <input
@@ -56,7 +89,6 @@
               name="email"
               placeholder="admin@parve.id"
               value="admin@parve.id"
-              required
             />
           </div>
 
@@ -69,35 +101,100 @@
                 name="password"
                 placeholder="Masukkan kata sandi"
                 value="admin123"
-                required
               />
               <button
                 type="button"
                 id="togglePassword"
                 class="btn-eye"
-                aria-label="Tampilkan kata sandi"
+                onclick="var p=document.getElementById('password');var isP=p.type==='password';p.type=isP?'text':'password';this.textContent=isP?'Sembunyi':'Lihat';"
               >
                 Lihat
               </button>
             </div>
           </div>
 
-          <div id="loginError" class="alert-error hidden"></div>
-
           <button type="submit" class="btn btn-gold btn-full">
             Masuk ke Dashboard
           </button>
         </form>
 
-        <div class="demo-box">
-          <strong>Akun Demo Admin:</strong><br />
-          Email: <code>admin@parve.id</code> &nbsp;|&nbsp; Sandi: <code>admin123</code>
-        </div>
+        <!-- FORM REGISTER: Langsung mengarah ke dashboard.html tanpa dicegat authentication JS -->
+        <form id="registerForm" class="auth-form hidden" action="dashboard.html" method="get" novalidate>
+          <div class="form-group">
+            <label for="regName">Nama Lengkap Admin</label>
+            <input
+              type="text"
+              id="regName"
+              name="regName"
+              placeholder="Contoh: Faurel Admin"
+              value="Admin PARVE"
+            />
+          </div>
+
+          <div class="form-group">
+            <label for="regEmail">Email Administrator</label>
+            <input
+              type="email"
+              id="regEmail"
+              name="regEmail"
+              placeholder="nama@parve.id"
+              value="admin@parve.id"
+            />
+          </div>
+
+          <div class="form-group">
+            <label for="regRole">Peran / Jabatan</label>
+            <select id="regRole" name="regRole" class="input-select">
+              <option value="Super Administrator">Super Administrator</option>
+              <option value="Operational Manager">Operational Manager</option>
+              <option value="Koordinator Valet Mall">Koordinator Valet Mall</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="regPassword">Buat Kata Sandi</label>
+            <div class="password-input-wrap">
+              <input
+                type="password"
+                id="regPassword"
+                name="regPassword"
+                placeholder="Minimal 4 karakter"
+                value="admin123"
+              />
+              <button
+                type="button"
+                id="toggleRegPassword"
+                class="btn-eye"
+                onclick="var p=document.getElementById('regPassword');var isP=p.type==='password';p.type=isP?'text':'password';this.textContent=isP?'Sembunyi':'Lihat';"
+              >
+                Lihat
+              </button>
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-gold btn-full">
+            Daftar &amp; Masuk ke Dashboard
+          </button>
+        </form>
       </div>
     </section>
   </main>
 
-  <script src="js/store.js"></script>
-  <script src="js/auth.js"></script>
+  <script src="js/supabase-config.js?v=11"></script>
+  <script src="js/store.js?v=11"></script>
+  <script>
+    (function () {
+      if (typeof ParveStore === "undefined") return;
+      var currentTheme = ParveStore.applySavedTheme();
+      var btn = document.getElementById("loginThemeToggleBtn");
+      if (btn) {
+        btn.textContent = currentTheme === "dark" ? "MODE TERANG" : "MODE GELAP";
+        btn.addEventListener("click", function () {
+          var next = ParveStore.toggleTheme();
+          btn.textContent = next === "dark" ? "MODE TERANG" : "MODE GELAP";
+        });
+      }
+    })();
+  </script>
 </body>
 </html>

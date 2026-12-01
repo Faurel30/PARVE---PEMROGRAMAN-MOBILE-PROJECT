@@ -1,0 +1,116 @@
+-- ============================================================================
+-- PARVE — SCRIPT SINKRONISASI SUPABASE (SESUAI 5 TABEL EXISTING ANDA)
+-- Tabel yang sudah ada di project Anda:
+--   1. public.profiles (id, full_name, email, phone, password, role, wallet_balance, created_at)
+--   2. public.malls (id, name, area, dropoff_lobby, valet_rate, total_slots, occupied_slots)
+--   3. public.vehicles (id, user_email, name, plate_number, color, year, size_category, created_at)
+--   4. public.tickets (id, ticket_code, user_email, location_name, pickup_lobby, vehicle_name,
+--                      plate_number, vehicle_specs, vehicle_size, entry_time, parking_area,
+--                      valet_fee, hourly_rate, status_text, is_active, parking_started_at,
+--                      frozen_elapsed_seconds, created_at, is_pickup_requested,
+--                      valet_officer_name, payment_status)
+--   5. public.wallet_transactions (id, user_email, title, subtitle, amount_text, is_credit, created_at)
+--
+-- Script di bawah ini TIDAK mengubah struktur 5 tabel utama Anda, hanya:
+-- - Menambahkan tabel bantu Admin (app_settings & valet_officers) jika belum ada
+-- - Membuka policy akses (RLS) & Realtime agar Admin Web bisa baca/tulis langsung
+-- - Mengisi data awal 5 Mall Resmi jika tabel malls masih kosong
+-- ============================================================================
+
+-- 1. Tabel Bantu Pengaturan Tarif Global (Opsional untuk Admin Web)
+CREATE TABLE IF NOT EXISTS public.app_settings (
+  id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  valet_fee INTEGER NOT NULL DEFAULT 35000,
+  hourly_rate INTEGER NOT NULL DEFAULT 5000,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO public.app_settings (id, valet_fee, hourly_rate)
+VALUES (1, 35000, 5000)
+ON CONFLICT (id) DO NOTHING;
+
+-- 2. Tabel Bantu Daftar Petugas Valet (Opsional untuk Admin Web)
+CREATE TABLE IF NOT EXISTS public.valet_officers (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL,
+  mall_name TEXT NOT NULL DEFAULT 'Senayan City',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.valet_officers ADD COLUMN IF NOT EXISTS mall_name TEXT NOT NULL DEFAULT 'Senayan City';
+
+INSERT INTO public.valet_officers (name, mall_name)
+SELECT v.name, v.mall_name
+FROM (VALUES
+  ('Andi Saputra', 'Senayan City'),
+  ('Budi Santoso', 'Grand Indonesia'),
+  ('Rizky Pratama', 'PIM 2'),
+  ('Fajar Nugroho', 'Summarecon Mall Bekasi'),
+  ('Hendra Wijaya', 'Pacific Place Jakarta')
+) AS v(name, mall_name)
+WHERE NOT EXISTS (
+  SELECT 1 FROM public.valet_officers o WHERE o.name = v.name
+);
+
+-- 3. Bersihkan duplikat mall hasil seed (loc-*) jika 5 mall asli sudah ada di public.malls
+DELETE FROM public.malls
+WHERE id IN ('loc-smb', 'loc-gi', 'loc-pim2', 'loc-sency', 'loc-pp')
+  AND EXISTS (
+    SELECT 1 FROM public.malls orig
+    WHERE LOWER(orig.name) = LOWER(public.malls.name)
+      AND orig.id NOT IN ('loc-smb', 'loc-gi', 'loc-pim2', 'loc-sency', 'loc-pp')
+  );
+
+-- 4. Aktifkan Realtime pada 5 Tabel Utama + 2 Tabel Admin
+DO $$
+DECLARE
+  rt_tbl TEXT;
+BEGIN
+  FOREACH rt_tbl IN ARRAY ARRAY[
+    'profiles',
+    'malls',
+    'vehicles',
+    'tickets',
+    'wallet_transactions',
+    'app_settings',
+    'valet_officers'
+  ]
+  LOOP
+    IF EXISTS (
+      SELECT 1 FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name = rt_tbl
+    ) AND NOT EXISTS (
+      SELECT 1 FROM pg_publication_tables
+      WHERE pubname = 'supabase_realtime' AND tablename = rt_tbl
+    ) THEN
+      EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I;', rt_tbl);
+    END IF;
+  END LOOP;
+END $$;
+
+-- 5. Pastikan RLS Mengizinkan Akses Baca/Tulis dari Mobile Flutter & Admin Web
+DO $$
+DECLARE
+  tbl TEXT;
+BEGIN
+  FOREACH tbl IN ARRAY ARRAY[
+    'profiles',
+    'malls',
+    'vehicles',
+    'tickets',
+    'wallet_transactions',
+    'app_settings',
+    'valet_officers'
+  ]
+  LOOP
+    IF EXISTS (
+      SELECT 1 FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name = tbl
+    ) THEN
+      EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY;', tbl);
+      EXECUTE format('DROP POLICY IF EXISTS "Allow all access for prototype" ON public.%I;', tbl);
+      EXECUTE format('CREATE POLICY "Allow all access for prototype" ON public.%I FOR ALL USING (true) WITH CHECK (true);', tbl);
+    END IF;
+  END LOOP;
+END $$;

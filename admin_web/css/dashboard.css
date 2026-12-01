@@ -1,6 +1,50 @@
+.nav-radio {
+  display: none;
+}
+
 .app-layout {
   display: flex;
   min-height: 100vh;
+}
+
+/* Pure CSS + JS Hybrid Section Switching */
+.nav-radio:checked ~ .app-layout .page-section {
+  display: none;
+}
+#nav-overview:checked ~ .app-layout #section-overview,
+#nav-tickets:checked ~ .app-layout #section-tickets,
+#nav-malls:checked ~ .app-layout #section-malls,
+#nav-transactions:checked ~ .app-layout #section-transactions,
+#nav-users:checked ~ .app-layout #section-users,
+#nav-settings:checked ~ .app-layout #section-settings,
+#nav-database:checked ~ .app-layout #section-database {
+  display: flex;
+}
+
+.nav-radio:checked ~ .app-layout .sidebar-nav .nav-item {
+  background: transparent;
+  color: #cfd2cc;
+  font-weight: 500;
+}
+#nav-overview:checked ~ .app-layout .sidebar-nav .nav-item[data-section="overview"],
+#nav-tickets:checked ~ .app-layout .sidebar-nav .nav-item[data-section="tickets"],
+#nav-malls:checked ~ .app-layout .sidebar-nav .nav-item[data-section="malls"],
+#nav-transactions:checked ~ .app-layout .sidebar-nav .nav-item[data-section="transactions"],
+#nav-users:checked ~ .app-layout .sidebar-nav .nav-item[data-section="users"],
+#nav-settings:checked ~ .app-layout .sidebar-nav .nav-item[data-section="settings"],
+#nav-database:checked ~ .app-layout .sidebar-nav .nav-item[data-section="database"] {
+  background: rgba(212, 180, 108, 0.16);
+  color: var(--gold-button);
+  font-weight: 700;
+}
+
+.noscript-banner {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  border-bottom: 1px solid var(--card-border);
+  padding: 12px 28px;
+  font-size: 0.88rem;
+  font-weight: 600;
 }
 
 /* Sidebar */
@@ -77,6 +121,10 @@
   background: rgba(212, 180, 108, 0.16);
   color: var(--gold-button);
   font-weight: 700;
+}
+
+.nav-item-bottom {
+  margin-top: auto;
 }
 
 .nav-badge {

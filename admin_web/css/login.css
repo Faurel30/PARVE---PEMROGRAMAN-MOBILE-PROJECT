@@ -130,10 +130,67 @@
   font-size: 0.9rem;
 }
 
-#loginForm {
+#loginForm,
+#registerForm,
+.auth-form {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
+}
+
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--card-border);
+}
+
+.auth-tab {
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.auth-tab.active {
+  background: var(--gold-button);
+  color: var(--on-gold);
+  font-weight: 700;
+  box-shadow: var(--shadow-sm);
+}
+
+.alert-success {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--badge-bg);
+  color: var(--badge-green);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.quick-access-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  margin: 2px 0;
+}
+
+.quick-access-divider::before,
+.quick-access-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--divider);
 }
 
 .password-input-wrap {
