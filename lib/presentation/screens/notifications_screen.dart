@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/models/ticket_data.dart';
-import '../../core/services/supabase_service.dart';
 import '../widgets/parve_header.dart';
 
 class NotificationsScreen extends StatefulWidget {
@@ -73,7 +71,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          _buildSupabaseBanner(context),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -169,24 +166,31 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final Color accentColor;
     final String statusTag;
 
-    switch (notif.vehicleStatus) {
-      case ValetVehicleStatus.akanDatang:
-        accentColor = AppColors.goldPrimary;
-        statusTag = 'DROP-OFF';
-        break;
-      case ValetVehicleStatus.terparkir:
-        accentColor = AppColors.successGreen;
-        statusTag = 'TERPARKIR';
-        break;
-      case ValetVehicleStatus.mauDiambil:
-        accentColor = const Color(0xFF38BDF8);
-        statusTag = 'JEMPUT LOBI';
-        break;
-      case ValetVehicleStatus.sudahDiambil:
-      case null:
-        accentColor = AppColors.textSecondary;
-        statusTag = 'SELESAI';
-        break;
+    if (notif.isWarning) {
+      final isExpired = notif.title.toLowerCase().contains('telah habis');
+      accentColor =
+          isExpired ? const Color(0xFFEF4444) : const Color(0xFFF59E0B);
+      statusTag = isExpired ? 'WAKTU HABIS' : 'HAMPIR HABIS';
+    } else {
+      switch (notif.vehicleStatus) {
+        case ValetVehicleStatus.akanDatang:
+          accentColor = AppColors.goldPrimary;
+          statusTag = 'DROP-OFF';
+          break;
+        case ValetVehicleStatus.terparkir:
+          accentColor = AppColors.successGreen;
+          statusTag = 'TERPARKIR';
+          break;
+        case ValetVehicleStatus.mauDiambil:
+          accentColor = const Color(0xFF38BDF8);
+          statusTag = 'JEMPUT LOBI';
+          break;
+        case ValetVehicleStatus.sudahDiambil:
+        case null:
+          accentColor = AppColors.textSecondary;
+          statusTag = 'SELESAI';
+          break;
+      }
     }
 
     return Container(
@@ -263,7 +267,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${notif.subtitle} · ${notif.authorInfo}',
+                          '${notif.subtitle} Â· ${notif.authorInfo}',
                           style: const TextStyle(
                             color: AppColors.textSecondary,
                             fontSize: 12,
@@ -347,309 +351,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildSupabaseBanner(BuildContext context) {
-    final isConnected = SupabaseService.instance.isConfigured;
-
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: isConnected ? AppColors.successGreenBorder : AppColors.border,
-          width: 1,
-        ),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(
-              color: isConnected
-                  ? AppColors.successGreen
-                  : AppColors.goldPrimary,
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isConnected
-                      ? 'Database Supabase PARVE Terhubung'
-                      : 'Database Lokal Aktif',
-                  style: const TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                Text(
-                  isConnected
-                      ? 'Tersinkronisasi dengan tabel tickets, malls, profiles & valet_officers'
-                      : 'Ketuk Konfigurasi untuk memeriksa koneksi project Supabase',
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 10.5,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          InkWell(
-            onTap: () => _showSupabaseConfigDialog(context),
-            borderRadius: BorderRadius.circular(8),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: AppColors.card,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AppColors.border),
-              ),
-              child: const Text(
-                'Konfigurasi',
-                style: TextStyle(
-                  color: AppColors.goldPrimary,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showSupabaseConfigDialog(BuildContext context) {
-    final urlController =
-        TextEditingController(text: SupabaseService.instance.url);
-    final keyController =
-        TextEditingController(text: SupabaseService.instance.anonKey);
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppColors.surface,
-      constraints: const BoxConstraints(maxWidth: 640),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            final isConn = SupabaseService.instance.isConfigured;
-
-            return SafeArea(
-              child: Padding(
-                padding: EdgeInsets.only(
-                  left: 22,
-                  right: 22,
-                  top: 16,
-                  bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-                ),
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Center(
-                        child: Container(
-                          width: 44,
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: AppColors.border,
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      const Text(
-                        'Koneksi Database Terpusat Supabase',
-                        style: TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        isConn
-                            ? 'Status: Terhubung ke Project Utama PARVE'
-                            : 'Status: Mode Lokal',
-                        style: TextStyle(
-                          color: isConn
-                              ? AppColors.successGreen
-                              : AppColors.goldPrimary,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      const Text(
-                        'Project URL Supabase:',
-                        style: TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      TextField(
-                        controller: urlController,
-                        style: const TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 13,
-                        ),
-                        decoration: InputDecoration(
-                          filled: true,
-                          fillColor: AppColors.card,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: const BorderSide(
-                              color: AppColors.border,
-                            ),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: const BorderSide(
-                              color: AppColors.border,
-                            ),
-                          ),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Publishable / Anon Key:',
-                        style: TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      TextField(
-                        controller: keyController,
-                        style: const TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 13,
-                        ),
-                        decoration: InputDecoration(
-                          filled: true,
-                          fillColor: AppColors.card,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: const BorderSide(
-                              color: AppColors.border,
-                            ),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: const BorderSide(
-                              color: AppColors.border,
-                            ),
-                          ),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 44,
-                        child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.goldPrimary,
-                            foregroundColor: Colors.black,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                          onPressed: () async {
-                            final success =
-                                await SupabaseService.instance.initialize(
-                              url: urlController.text,
-                              anonKey: keyController.text,
-                            );
-
-                            setSheetState(() {});
-                            setState(() {});
-
-                            if (ctx.mounted) {
-                              Navigator.pop(ctx);
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    success
-                                        ? 'Berhasil terhubung dan menyinkronkan tabel Supabase PARVE.'
-                                        : 'Pastikan Project URL dan Publishable Key Supabase valid.',
-                                  ),
-                                  backgroundColor: success
-                                      ? const Color(0xFF14241B)
-                                      : AppColors.card,
-                                  behavior: SnackBarBehavior.floating,
-                                ),
-                              );
-                            }
-                          },
-                          child: const Text(
-                            'Simpan & Sinkronkan Sekarang',
-                            style: TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 38,
-                        child: TextButton(
-                          onPressed: () {
-                            Clipboard.setData(
-                              const ClipboardData(
-                                text: SupabaseService.sqlSchema,
-                              ),
-                            );
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Skrip SQL DDL berhasil disalin ke clipboard.',
-                                ),
-                                backgroundColor: AppColors.card,
-                                behavior: SnackBarBehavior.floating,
-                              ),
-                            );
-                          },
-                          child: const Text(
-                            'Salin Skrip SQL Migrasi ke Clipboard',
-                            style: TextStyle(
-                              color: AppColors.textSecondary,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          },
-        );
-      },
     );
   }
 }

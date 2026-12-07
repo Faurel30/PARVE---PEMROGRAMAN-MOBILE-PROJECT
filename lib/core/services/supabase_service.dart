@@ -151,8 +151,12 @@ class SupabaseService {
           ..clear()
           ..addAll(mappedVehicles);
 
+        final preservedWarnings =
+            _currentNotifications.where((n) => n.isWarning).toList();
+
         _currentNotifications
           ..clear()
+          ..addAll(preservedWarnings)
           ..addAll(
             OfficerNotification.generateInitialNotifications(_currentVehicles),
           );
@@ -236,7 +240,9 @@ class SupabaseService {
       };
       if (updatedVehicle.status == ValetVehicleStatus.terparkir) {
         updatePayload['parking_started_at'] =
-            DateTime.now().toUtc().toIso8601String();
+            (updatedVehicle.parkingStartedAt ?? DateTime.now())
+                .toUtc()
+                .toIso8601String();
       }
 
       await _client!
@@ -248,6 +254,14 @@ class SupabaseService {
     } catch (e) {
       debugPrint('[SupabaseService] Gagal update tiket ke Supabase: $e');
     }
+  }
+
+  /// Menambahkan notifikasi lokal (mis. peringatan waktu parkir mau habis) tanpa duplikasi ID
+  void addNotification(OfficerNotification notification) {
+    final exists = _currentNotifications.any((n) => n.id == notification.id);
+    if (exists) return;
+    _currentNotifications.insert(0, notification);
+    _emitAll();
   }
 
   /// Menambahkan tiket kedatangan kendaraan baru (Walk-in / Drop-off Lobi) ke Supabase
@@ -288,7 +302,7 @@ class SupabaseService {
         'is_pickup_requested': false,
         'valet_officer_name': newVehicle.officerName,
         'payment_status': newVehicle.paymentStatus,
-        'parking_started_at': DateTime.now().toIso8601String(),
+        'parking_started_at': DateTime.now().toUtc().toIso8601String(),
       }, onConflict: 'ticket_code');
 
       await _recalculateMallOccupiedSlots(newVehicle.locationName);

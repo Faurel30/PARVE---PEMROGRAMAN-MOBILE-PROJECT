@@ -199,6 +199,13 @@ class ValetVehicle {
   final String bodyCondition;
   final String color;
   final String keyLocker;
+  final DateTime? parkingStartedAt;
+  final int parkingDurationMinutes;
+
+  static const int defaultParkingDurationMinutes = 120;
+  static const int expiringWarningMinutes = 15;
+  static const int extendHourlyRate = 15000;
+  static const int overtimeHourlyRate = 20000;
 
   const ValetVehicle({
     required this.id,
@@ -227,7 +234,80 @@ class ValetVehicle {
     this.bodyCondition = 'Terverifikasi Normal',
     this.color = 'Putih',
     this.keyLocker = 'Loker Valet A-01',
+    this.parkingStartedAt,
+    this.parkingDurationMinutes = defaultParkingDurationMinutes,
   });
+
+  DateTime? get parkingExpiresAt => parkingStartedAt?.add(
+        Duration(minutes: parkingDurationMinutes),
+      );
+
+  Duration? remainingDuration([DateTime? now]) {
+    if (status != ValetVehicleStatus.terparkir || parkingExpiresAt == null) {
+      return null;
+    }
+    return parkingExpiresAt!.difference(now ?? DateTime.now());
+  }
+
+  bool isExpiringSoon([DateTime? now]) {
+    final remaining = remainingDuration(now);
+    if (remaining == null) return false;
+    return remaining > Duration.zero &&
+        remaining <= const Duration(minutes: expiringWarningMinutes);
+  }
+
+  bool isExpired([DateTime? now]) {
+    final remaining = remainingDuration(now);
+    if (remaining == null) return false;
+    return remaining <= Duration.zero;
+  }
+
+  /// Durasi keterlambatan setelah waktu parkir habis (jika belum selesai).
+  Duration overtimeDuration([DateTime? now]) {
+    if ((status != ValetVehicleStatus.terparkir &&
+            status != ValetVehicleStatus.mauDiambil) ||
+        parkingExpiresAt == null) {
+      return Duration.zero;
+    }
+    final diff = (now ?? DateTime.now()).difference(parkingExpiresAt!);
+    return diff > Duration.zero ? diff : Duration.zero;
+  }
+
+  /// Akumulasi jam keterlambatan (dibulatkan ke atas per jam).
+  int overtimeHours([DateTime? now]) {
+    final overtime = overtimeDuration(now);
+    if (overtime <= Duration.zero) return 0;
+    return (overtime.inSeconds + 3599) ~/ 3600;
+  }
+
+  /// Total biaya akumulasi parkir per jam saat waktu habis dan user tidak extend.
+  int overtimeFee([DateTime? now]) {
+    return overtimeHours(now) * overtimeHourlyRate;
+  }
+
+  static String formatRupiah(int amount) {
+    final str = amount.toString();
+    final buffer = StringBuffer();
+    for (int i = 0; i < str.length; i++) {
+      if (i > 0 && (str.length - i) % 3 == 0) {
+        buffer.write('.');
+      }
+      buffer.write(str[i]);
+    }
+    return 'Rp $buffer';
+  }
+
+  static String formatCountdown(Duration duration) {
+    final isNegative = duration.isNegative;
+    final abs = duration.abs();
+    final hours = abs.inHours;
+    final minutes = abs.inMinutes.remainder(60);
+    final seconds = abs.inSeconds.remainder(60);
+    final hh = hours.toString().padLeft(2, '0');
+    final mm = minutes.toString().padLeft(2, '0');
+    final ss = seconds.toString().padLeft(2, '0');
+    return isNegative ? '-$hh:$mm:$ss' : '$hh:$mm:$ss';
+  }
 
   ValetVehicle copyWith({
     String? id,
@@ -255,6 +335,8 @@ class ValetVehicle {
     String? bodyCondition,
     String? color,
     String? keyLocker,
+    DateTime? parkingStartedAt,
+    int? parkingDurationMinutes,
   }) {
     return ValetVehicle(
       id: id ?? this.id,
@@ -282,6 +364,9 @@ class ValetVehicle {
       bodyCondition: bodyCondition ?? this.bodyCondition,
       color: color ?? this.color,
       keyLocker: keyLocker ?? this.keyLocker,
+      parkingStartedAt: parkingStartedAt ?? this.parkingStartedAt,
+      parkingDurationMinutes:
+          parkingDurationMinutes ?? this.parkingDurationMinutes,
     );
   }
 
@@ -382,6 +467,42 @@ class ValetVehicle {
         ? row['hourly_rate'] as int
         : (int.tryParse((row['hourly_rate'] ?? '5000').toString()) ?? 5000);
 
+    DateTime? parkingStartedAt;
+    final rawStartedAt = row['parking_started_at'] ?? row['created_at'];
+    if (rawStartedAt != null) {
+      parkingStartedAt = DateTime.tryParse(rawStartedAt.toString())?.toLocal();
+    }
+    if (parkingStartedAt == null &&
+        computedStatus == ValetVehicleStatus.terparkir) {
+      parkingStartedAt = DateTime.now();
+    }
+
+    int parkingDurationMinutes = ValetVehicle.defaultParkingDurationMinutes;
+    final rawDurationMins =
+        row['parking_duration_minutes'] ?? row['duration_minutes'];
+    if (rawDurationMins is int && rawDurationMins > 0) {
+      parkingDurationMinutes = rawDurationMins;
+    } else if (rawDurationMins != null) {
+      final parsed = int.tryParse(rawDurationMins.toString());
+      if (parsed != null && parsed > 0) {
+        parkingDurationMinutes = parsed;
+      }
+    } else if (row['duration_hours'] != null) {
+      final hours = int.tryParse(row['duration_hours'].toString());
+      if (hours != null && hours > 0) {
+        parkingDurationMinutes = hours * 60;
+      }
+    } else if (row['parking_expires_at'] != null && parkingStartedAt != null) {
+      final expiresAt =
+          DateTime.tryParse(row['parking_expires_at'].toString())?.toLocal();
+      if (expiresAt != null) {
+        final diff = expiresAt.difference(parkingStartedAt).inMinutes;
+        if (diff > 0) {
+          parkingDurationMinutes = diff;
+        }
+      }
+    }
+
     final noteText = switch (computedStatus) {
       ValetVehicleStatus.akanDatang =>
         'Kendaraan tiba di $pickupLobby ($locationName). Siapkan penempatan slot.',
@@ -417,12 +538,15 @@ class ValetVehicle {
       officerName: officerName,
       color: colorPart,
       keyLocker: 'Loker $shortSlot',
+      parkingStartedAt: parkingStartedAt,
+      parkingDurationMinutes: parkingDurationMinutes,
     );
   }
 
   static List<ValetVehicle> generateSampleVehicles() {
+    final now = DateTime.now();
     return [
-      const ValetVehicle(
+      ValetVehicle(
         id: 'PV-231126-8782',
         plateNumber: 'B 1234',
         driverName: 'Calvin',
@@ -442,8 +566,10 @@ class ValetVehicle {
         bodyCondition: 'Terverifikasi Normal',
         color: 'Putih',
         keyLocker: 'Loker A-01',
+        parkingStartedAt: now.subtract(const Duration(minutes: 109)),
+        parkingDurationMinutes: defaultParkingDurationMinutes,
       ),
-      const ValetVehicle(
+      ValetVehicle(
         id: 'PV-231126-0248',
         plateNumber: 'B 2148 SJD',
         driverName: 'Dimas Pratama',
@@ -463,6 +589,8 @@ class ValetVehicle {
         bodyCondition: 'Terverifikasi Normal',
         color: 'Putih',
         keyLocker: 'Loker A-12',
+        parkingStartedAt: now.subtract(const Duration(minutes: 35)),
+        parkingDurationMinutes: defaultParkingDurationMinutes,
       ),
       const ValetVehicle(
         id: 'PV-231126-0246',
@@ -608,6 +736,7 @@ class OfficerNotification {
   final bool isRead;
   final bool isDetailOpen;
   final ValetVehicleStatus? vehicleStatus;
+  final bool isWarning;
 
   const OfficerNotification({
     required this.id,
@@ -619,7 +748,46 @@ class OfficerNotification {
     this.isRead = false,
     this.isDetailOpen = true,
     this.vehicleStatus,
+    this.isWarning = false,
   });
+
+  factory OfficerNotification.parkingExpiring({
+    required ValetVehicle vehicle,
+    required Duration remaining,
+  }) {
+    final now = DateTime.now();
+    final timeStr =
+        '${now.hour.toString().padLeft(2, '0')}.${now.minute.toString().padLeft(2, '0')} WIB';
+    final isExpired = remaining <= Duration.zero;
+    final minsLeft = remaining.inMinutes.clamp(0, 999);
+
+    return OfficerNotification(
+      id: 'exp-notif-${vehicle.ticketNumber}-${isExpired ? 'expired' : 'soon'}',
+      title: isExpired
+          ? 'Waktu Parkir Telah Habis'
+          : 'Waktu Parkir Hampir Habis (${minsLeft == 0 ? '< 1' : minsLeft} mnt)',
+      subtitle: '${vehicle.plateNumber} · ${vehicle.driverName}',
+      time: timeStr,
+      authorInfo: '${vehicle.locationName} · Slot ${vehicle.slot}',
+      vehicleStatus: ValetVehicleStatus.terparkir,
+      isDetailOpen: true,
+      isWarning: true,
+      ticket: VehicleTicket(
+        plateNumber: vehicle.plateNumber,
+        driverName: vehicle.driverName,
+        vehicleModel: vehicle.vehicleModel,
+        ticketNumber: vehicle.ticketNumber,
+        slot: '${vehicle.locationName} · Slot ${vehicle.slot}',
+        officerName: vehicle.officerName,
+        paymentStatus: vehicle.paymentStatus,
+        exitApprovalStatus: isExpired ? 'Waktu Habis' : 'Hampir Habis',
+        isApproved: false,
+        approvedBy: 'Timer Parkir PARVE',
+        approvalTime: timeStr,
+        transactionStatus: isExpired ? 'Lewat Batas Waktu' : 'Segera Berakhir',
+      ),
+    );
+  }
 
   factory OfficerNotification.fromVehicleStatus({
     required ValetVehicle vehicle,
