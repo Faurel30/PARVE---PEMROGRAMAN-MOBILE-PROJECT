@@ -31,7 +31,6 @@ class VehicleListScreen extends StatefulWidget {
 
 class _VehicleListScreenState extends State<VehicleListScreen> {
   String _selectedFilter = 'Semua';
-  String _selectedMall = 'Semua Lokasi Mall';
   String _searchQuery = '';
   bool _isRefreshing = false;
   final TextEditingController _searchController = TextEditingController();
@@ -44,24 +43,18 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
     'Sudah Keluar',
   ];
 
-  List<String> get _mallOptions => [
-        'Semua Lokasi Mall',
-        ...Officer.officialMalls,
-      ];
-
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
   }
 
+  /// Setiap petugas hanya melihat antrean kendaraan di mall tempat ia bertugas
   List<ValetVehicle> get _mallScopedVehicles {
-    if (_selectedMall == 'Semua Lokasi Mall') {
-      return widget.vehicles;
-    }
+    final assignedMall = widget.officer.location.trim().toLowerCase();
     return widget.vehicles
         .where(
-          (v) => v.locationName.toLowerCase() == _selectedMall.toLowerCase(),
+          (v) => v.locationName.trim().toLowerCase() == assignedMall,
         )
         .toList();
   }
@@ -1092,103 +1085,58 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
           ),
           const SizedBox(height: 12),
 
-          // Filter Lokasi Mall & Search Bar
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                height: 42,
-                decoration: BoxDecoration(
-                  color: AppColors.card,
+          // Search Bar (otomatis terfilter khusus mall pos tugas petugas)
+          SizedBox(
+            height: 42,
+            child: TextField(
+              controller: _searchController,
+              style: const TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 12.5,
+              ),
+              onChanged: (val) => setState(() => _searchQuery = val),
+              decoration: InputDecoration(
+                hintText: 'Cari plat, tiket PV, nama, slot...',
+                hintStyle: const TextStyle(
+                  color: AppColors.textSubtle,
+                  fontSize: 12,
+                ),
+                filled: true,
+                fillColor: AppColors.card,
+                prefixIcon: const Icon(
+                  Icons.search_rounded,
+                  color: AppColors.goldPrimary,
+                  size: 17,
+                ),
+                suffixIcon: _searchQuery.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 16),
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() => _searchQuery = '');
+                        },
+                      )
+                    : null,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 0,
+                ),
+                border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: AppColors.border),
+                  borderSide: const BorderSide(color: AppColors.border),
                 ),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: _selectedMall,
-                    dropdownColor: AppColors.card,
-                    icon: const Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      color: AppColors.goldPrimary,
-                      size: 18,
-                    ),
-                    style: const TextStyle(
-                      color: AppColors.textPrimary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    items: _mallOptions.map((mall) {
-                      return DropdownMenuItem(
-                        value: mall,
-                        child: Text(
-                          mall == 'Semua Lokasi Mall' ? 'Semua Mall (5)' : mall,
-                        ),
-                      );
-                    }).toList(),
-                    onChanged: (val) {
-                      if (val != null) {
-                        setState(() => _selectedMall = val);
-                      }
-                    },
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(color: AppColors.border),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(
+                    color: AppColors.goldPrimary,
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: SizedBox(
-                  height: 42,
-                  child: TextField(
-                    controller: _searchController,
-                    style: const TextStyle(
-                      color: AppColors.textPrimary,
-                      fontSize: 12.5,
-                    ),
-                    onChanged: (val) => setState(() => _searchQuery = val),
-                    decoration: InputDecoration(
-                      hintText: 'Cari plat, tiket PV, nama, slot...',
-                      hintStyle: const TextStyle(
-                        color: AppColors.textSubtle,
-                        fontSize: 12,
-                      ),
-                      filled: true,
-                      fillColor: AppColors.card,
-                      prefixIcon: const Icon(
-                        Icons.search_rounded,
-                        color: AppColors.goldPrimary,
-                        size: 17,
-                      ),
-                      suffixIcon: _searchQuery.isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(Icons.close_rounded, size: 16),
-                              onPressed: () {
-                                _searchController.clear();
-                                setState(() => _searchQuery = '');
-                              },
-                            )
-                          : null,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 0,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: const BorderSide(color: AppColors.border),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: const BorderSide(color: AppColors.border),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: const BorderSide(
-                          color: AppColors.goldPrimary,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
           const SizedBox(height: 10),
 
@@ -1258,10 +1206,10 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                     ),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
-                    'Ubah filter lokasi mall atau tekan tombol Sync untuk menarik tiket terbaru dari Supabase.',
+                  Text(
+                    'Belum ada antrean di ${widget.officer.location} pada kategori ini. Tekan tombol Sync untuk menarik tiket terbaru dari Supabase.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(
+                    style: const TextStyle(
                       color: AppColors.textSecondary,
                       fontSize: 12,
                     ),
@@ -1276,7 +1224,6 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                       _searchController.clear();
                       setState(() {
                         _selectedFilter = 'Semua';
-                        _selectedMall = 'Semua Lokasi Mall';
                         _searchQuery = '';
                       });
                     },

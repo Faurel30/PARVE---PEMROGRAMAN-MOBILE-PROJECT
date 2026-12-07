@@ -2,7 +2,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../../core/theme/app_colors.dart';
 import 'login_screen.dart';
-import 'register_screen.dart';
 
 class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key});
@@ -253,26 +252,14 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                           _buildCapabilityStrip(),
                           SizedBox(height: isCompact ? 18 : 24),
 
-                          // 4. Bottom Login & Register Actions
+                          // 4. Bottom Login Action
                           _buildPrimaryGoldButton(
-                            label: 'Masuk',
+                            label: 'Masuk Shift Petugas',
                             onTap: () {
                               Navigator.push(
                                 context,
                                 MaterialPageRoute(
                                   builder: (_) => const LoginScreen(),
-                                ),
-                              );
-                            },
-                          ),
-                          const SizedBox(height: 11),
-                          _buildSecondaryOutlineButton(
-                            label: 'Daftar Akun Petugas',
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => const RegisterScreen(),
                                 ),
                               );
                             },
@@ -512,42 +499,6 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                   size: 18,
                 ),
               ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSecondaryOutlineButton({
-    required String label,
-    required VoidCallback onTap,
-  }) {
-    return SizedBox(
-      height: 52,
-      child: Material(
-        color: const Color(0xFF16181E),
-        borderRadius: BorderRadius.circular(16),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(16),
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: const Color(0xFF2D303B),
-                width: 1.1,
-              ),
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              label,
-              style: const TextStyle(
-                color: Color(0xFFEBECEF),
-                fontSize: 14.5,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.2,
-              ),
             ),
           ),
         ),

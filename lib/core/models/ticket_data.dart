@@ -45,6 +45,14 @@ class Officer {
     );
   }
 
+  /// True jika petugas sedang bertugas mengikuti jam real-time (mulai 08.00 – 22.00 WIB)
+  bool get isOnDutyNow {
+    if (!isDuty) return false;
+    final now = DateTime.now();
+    final mins = now.hour * 60 + now.minute;
+    return mins >= 8 * 60 && mins < 22 * 60;
+  }
+
   /// 5 Lokasi Mall Resmi PARVE (Sinkron dengan User App & Admin Web)
   static const List<String> officialMalls = [
     'Summarecon Mall Bekasi',
@@ -57,7 +65,7 @@ class Officer {
   static const Officer andi = Officer(
     initials: 'AS',
     name: 'Andi Saputra',
-    shift: 'Shift 08.00–16.00',
+    shift: 'Shift 08.00–22.00',
     isDuty: true,
     location: 'Summarecon Mall Bekasi',
     email: 'andi.saputra@parve.id',
@@ -66,10 +74,46 @@ class Officer {
     uniqueCode: 'PV-1122',
   );
 
+  static const Officer budi = Officer(
+    initials: 'BS',
+    name: 'Budi Santoso',
+    shift: 'Shift 08.00–22.00',
+    isDuty: true,
+    location: 'Grand Indonesia',
+    email: 'budi.santoso@parve.id',
+    officerId: 'PET-0810-03',
+    phone: '081255667788',
+    uniqueCode: 'PV-3344',
+  );
+
+  static const Officer dimas = Officer(
+    initials: 'DP',
+    name: 'Dimas Pratama',
+    shift: 'Shift 08.00–22.00',
+    isDuty: true,
+    location: 'PIM 2',
+    email: 'dimas.pratama@parve.id',
+    officerId: 'PET-0810-04',
+    phone: '081266778899',
+    uniqueCode: 'PV-5566',
+  );
+
+  static const Officer fajar = Officer(
+    initials: 'FH',
+    name: 'Fajar Hidayat',
+    shift: 'Shift 08.00–22.00',
+    isDuty: true,
+    location: 'Senayan City',
+    email: 'fajar.hidayat@parve.id',
+    officerId: 'PET-0810-02',
+    phone: '081298765432',
+    uniqueCode: 'PV-9900',
+  );
+
   static const Officer rizky = Officer(
     initials: 'RS',
     name: 'Rizky Saputra',
-    shift: 'Shift 08.00–16.00',
+    shift: 'Shift 08.00–22.00',
     isDuty: true,
     location: 'Pacific Place Jakarta',
     email: 'rizky.saputra@parve.id',
@@ -78,17 +122,22 @@ class Officer {
     uniqueCode: 'PV-7788',
   );
 
-  static const Officer fajar = Officer(
-    initials: 'FH',
-    name: 'Fajar Hidayat',
-    shift: 'Shift 14.00–22.00',
-    isDuty: true,
-    location: 'Senayan City',
-    email: 'fajar.hidayat@parve.id',
-    officerId: 'PET-0810-02',
-    phone: '081298765432',
-    uniqueCode: 'PV-9900',
-  );
+  /// 5 Petugas Valet Resmi PARVE (1 petugas tetap untuk 1 mall)
+  static const List<Officer> allOfficers = [
+    andi,
+    budi,
+    dimas,
+    fajar,
+    rizky,
+  ];
+
+  static Officer forMall(String mallName) {
+    final target = mallName.trim().toLowerCase();
+    for (final o in allOfficers) {
+      if (o.location.toLowerCase() == target) return o;
+    }
+    return andi;
+  }
 }
 
 enum ValetVehicleStatus {

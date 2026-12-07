@@ -251,8 +251,7 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
                       onTap: () {
                         Navigator.pop(ctx);
                         setState(() {
-                          _currentOfficer =
-                              _currentOfficer.copyWith(location: mall);
+                          _currentOfficer = Officer.forMall(mall);
                         });
                       },
                       borderRadius: BorderRadius.circular(8),
@@ -373,13 +372,11 @@ class _PetugasHomeScreenState extends State<PetugasHomeScreen> {
 
   void _toggleOfficer() {
     setState(() {
-      if (_currentOfficer.name == Officer.andi.name) {
-        _currentOfficer = Officer.rizky;
-      } else if (_currentOfficer.name == Officer.rizky.name) {
-        _currentOfficer = Officer.fajar;
-      } else {
-        _currentOfficer = Officer.andi;
-      }
+      const roster = Officer.allOfficers;
+      final idx = roster.indexWhere(
+        (o) => o.name.toLowerCase() == _currentOfficer.name.toLowerCase(),
+      );
+      _currentOfficer = roster[(idx + 1) % roster.length];
     });
 
     ScaffoldMessenger.of(context).showSnackBar(

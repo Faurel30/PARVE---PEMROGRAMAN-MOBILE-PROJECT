@@ -3,7 +3,6 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/models/ticket_data.dart';
 import '../../../core/services/auth_service.dart';
 import '../petugas_home_screen.dart';
-import 'register_screen.dart';
 import 'widgets/auth_text_field.dart';
 import 'widgets/auth_primary_button.dart';
 
@@ -433,10 +432,18 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ),
                               ),
                               _buildQuickChip(
-                                title: 'Rizky Saputra',
-                                subtitle: 'Pacific Place · PV-7788',
+                                title: 'Budi Santoso',
+                                subtitle: 'Grand Indonesia · PV-3344',
                                 onTap: () => _fillQuickAccount(
-                                  Officer.rizky,
+                                  Officer.budi,
+                                  'password123',
+                                ),
+                              ),
+                              _buildQuickChip(
+                                title: 'Dimas Pratama',
+                                subtitle: 'PIM 2 · PV-5566',
+                                onTap: () => _fillQuickAccount(
+                                  Officer.dimas,
                                   'password123',
                                 ),
                               ),
@@ -448,45 +455,32 @@ class _LoginScreenState extends State<LoginScreen> {
                                   'password123',
                                 ),
                               ),
+                              _buildQuickChip(
+                                title: 'Rizky Saputra',
+                                subtitle: 'Pacific Place · PV-7788',
+                                onTap: () => _fillQuickAccount(
+                                  Officer.rizky,
+                                  'password123',
+                                ),
+                              ),
                             ],
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 28),
-                    Center(
-                      child: Wrap(
-                        alignment: WrapAlignment.center,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          const Text(
-                            'Petugas baru belum terdaftar? ',
-                            style: TextStyle(
-                              color: AppColors.textSecondary,
-                              fontSize: 13,
-                            ),
+                    const SizedBox(height: 24),
+                    const Center(
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(
+                          'Akun dan kode otorisasi shift petugas dibuat secara resmi oleh Admin PARVE.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 12.5,
+                            height: 1.45,
                           ),
-                          GestureDetector(
-                            onTap: () {
-                              Navigator.pushReplacement(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => const RegisterScreen(),
-                                ),
-                              );
-                            },
-                            child: const Text(
-                              'Registrasi Petugas',
-                              style: TextStyle(
-                                color: AppColors.goldPrimary,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                decoration: TextDecoration.underline,
-                                decorationColor: AppColors.goldPrimary,
-                              ),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                     const SizedBox(height: 20),

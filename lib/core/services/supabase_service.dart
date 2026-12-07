@@ -227,13 +227,22 @@ class SupabaseService {
           ? updatedVehicle.slot
           : 'B1 • Zona Valet ${updatedVehicle.slot}';
 
-      await _client!.from('tickets').update({
+      final updatePayload = <String, dynamic>{
         'parking_area': dbParkingArea,
         'status_text': dbStatusText,
         'is_active': isActive,
         'is_pickup_requested': isPickupReq,
         'valet_officer_name': updatedVehicle.officerName,
-      }).eq('ticket_code', updatedVehicle.ticketNumber);
+      };
+      if (updatedVehicle.status == ValetVehicleStatus.terparkir) {
+        updatePayload['parking_started_at'] =
+            DateTime.now().toUtc().toIso8601String();
+      }
+
+      await _client!
+          .from('tickets')
+          .update(updatePayload)
+          .eq('ticket_code', updatedVehicle.ticketNumber);
 
       await _recalculateMallOccupiedSlots(updatedVehicle.locationName);
     } catch (e) {

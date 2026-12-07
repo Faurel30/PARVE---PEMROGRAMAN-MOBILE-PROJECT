@@ -23,16 +23,10 @@ class ParkingSlotScreen extends StatefulWidget {
 }
 
 class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
-  String _selectedMall = 'Semua Lokasi Mall';
   String _selectedFloor = 'Semua Lantai';
   String _searchQuery = '';
 
   final TextEditingController _searchController = TextEditingController();
-
-  List<String> get _mallOptions => [
-        'Semua Lokasi Mall',
-        ...Officer.officialMalls,
-      ];
 
   @override
   void dispose() {
@@ -40,13 +34,14 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
     super.dispose();
   }
 
+  /// Slot parkir otomatis terfilter hanya untuk mall tempat petugas bertugas
   List<ParkingSlot> get _syncedSlots {
     final source = widget.vehicles.isNotEmpty
         ? widget.vehicles
         : ValetVehicle.generateSampleVehicles();
     return ParkingSlot.buildSyncedSlots(
       source,
-      mallFilter: _selectedMall,
+      mallFilter: widget.officer.location,
     );
   }
 
@@ -330,82 +325,37 @@ class _ParkingSlotScreenState extends State<ParkingSlotScreen> {
           ),
           const SizedBox(height: 14),
 
-          // Mall Filter & Search Row
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                height: 42,
-                decoration: BoxDecoration(
-                  color: AppColors.card,
+          // Search Bar (otomatis terfilter khusus mall pos tugas petugas)
+          SizedBox(
+            height: 42,
+            child: TextField(
+              controller: _searchController,
+              onChanged: (val) => setState(() => _searchQuery = val),
+              style: const TextStyle(color: Colors.white, fontSize: 12.5),
+              decoration: InputDecoration(
+                filled: true,
+                fillColor: AppColors.card,
+                hintText: 'Cari kode slot, plat, atau pelanggan...',
+                hintStyle: const TextStyle(
+                  color: AppColors.textMuted,
+                  fontSize: 12,
+                ),
+                prefixIcon: const Icon(
+                  Icons.search_rounded,
+                  color: AppColors.goldPrimary,
+                  size: 17,
+                ),
+                contentPadding: const EdgeInsets.symmetric(vertical: 0),
+                border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: AppColors.border),
+                  borderSide: const BorderSide(color: AppColors.border),
                 ),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: _selectedMall,
-                    dropdownColor: AppColors.card,
-                    icon: const Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      color: AppColors.goldPrimary,
-                      size: 18,
-                    ),
-                    style: const TextStyle(
-                      color: AppColors.textPrimary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    items: _mallOptions.map((mall) {
-                      return DropdownMenuItem(
-                        value: mall,
-                        child: Text(
-                          mall == 'Semua Lokasi Mall' ? 'Semua Mall' : mall,
-                        ),
-                      );
-                    }).toList(),
-                    onChanged: (val) {
-                      if (val != null) {
-                        setState(() => _selectedMall = val);
-                      }
-                    },
-                  ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(color: AppColors.border),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: SizedBox(
-                  height: 42,
-                  child: TextField(
-                    controller: _searchController,
-                    onChanged: (val) => setState(() => _searchQuery = val),
-                    style: const TextStyle(color: Colors.white, fontSize: 12.5),
-                    decoration: InputDecoration(
-                      filled: true,
-                      fillColor: AppColors.card,
-                      hintText: 'Cari kode slot, plat, atau pelanggan...',
-                      hintStyle: const TextStyle(
-                        color: AppColors.textMuted,
-                        fontSize: 12,
-                      ),
-                      prefixIcon: const Icon(
-                        Icons.search_rounded,
-                        color: AppColors.goldPrimary,
-                        size: 17,
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(vertical: 0),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: const BorderSide(color: AppColors.border),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: const BorderSide(color: AppColors.border),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
           const SizedBox(height: 10),
 
