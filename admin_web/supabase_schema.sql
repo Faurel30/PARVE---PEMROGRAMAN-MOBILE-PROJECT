@@ -32,21 +32,29 @@ CREATE TABLE IF NOT EXISTS public.app_settings (
 
 ALTER TABLE public.app_settings
   ADD COLUMN IF NOT EXISTS default_duration_minutes INTEGER NOT NULL DEFAULT 120,
-  ADD COLUMN IF NOT EXISTS warning_threshold_minutes INTEGER NOT NULL DEFAULT 15,
-  ADD COLUMN IF NOT EXISTS extension_step_minutes INTEGER NOT NULL DEFAULT 30,
+  ADD COLUMN IF NOT EXISTS warning_threshold_minutes INTEGER NOT NULL DEFAULT 30,
+  ADD COLUMN IF NOT EXISTS extension_step_minutes INTEGER NOT NULL DEFAULT 60,
   ADD COLUMN IF NOT EXISTS extension_fee INTEGER NOT NULL DEFAULT 15000,
   ADD COLUMN IF NOT EXISTS overtime_hourly_rate INTEGER NOT NULL DEFAULT 20000;
 
 ALTER TABLE public.app_settings
+  ALTER COLUMN warning_threshold_minutes SET DEFAULT 30,
+  ALTER COLUMN extension_step_minutes SET DEFAULT 60,
   ALTER COLUMN extension_fee SET DEFAULT 15000;
 
 INSERT INTO public.app_settings (
   id, valet_fee, hourly_rate, default_duration_minutes, warning_threshold_minutes, extension_step_minutes, extension_fee, overtime_hourly_rate
 )
-VALUES (1, 35000, 5000, 120, 15, 30, 15000, 20000)
+VALUES (1, 35000, 5000, 120, 30, 60, 15000, 20000)
 ON CONFLICT (id) DO NOTHING;
 
--- 1b. Kolom Waktu Parkir & Tambah Waktu User pada public.tickets
+-- 1b. Kolom Waktu Parkir, Foto Kendaraan/Profil, & Tambah Waktu User
+ALTER TABLE public.vehicles
+  ADD COLUMN IF NOT EXISTS photo_base64 TEXT,
+  ADD COLUMN IF NOT EXISTS is_primary BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS profile_photo_base64 TEXT;
 ALTER TABLE public.tickets
   ADD COLUMN IF NOT EXISTS booked_duration_minutes INTEGER,
   ADD COLUMN IF NOT EXISTS extended_minutes INTEGER NOT NULL DEFAULT 0,
@@ -70,14 +78,14 @@ ALTER TABLE public.valet_officers ADD COLUMN IF NOT EXISTS mall_name TEXT NOT NU
 INSERT INTO public.valet_officers (name, mall_name)
 SELECT v.name, v.mall_name
 FROM (VALUES
-  ('Andi Saputra', 'Senayan City'),
-  ('Budi Santoso', 'Grand Indonesia'),
-  ('Rizky Pratama', 'PIM 2'),
-  ('Fajar Nugroho', 'Summarecon Mall Bekasi'),
-  ('Hendra Wijaya', 'Pacific Place Jakarta')
+  ('Andi Saputra',  'Summarecon Mall Bekasi'),
+  ('Budi Santoso',  'Grand Indonesia'),
+  ('Dimas Pratama', 'PIM 2'),
+  ('Fajar Hidayat', 'Senayan City'),
+  ('Rizky Saputra', 'Pacific Place Jakarta')
 ) AS v(name, mall_name)
 WHERE NOT EXISTS (
-  SELECT 1 FROM public.valet_officers o WHERE o.name = v.name
+  SELECT 1 FROM public.valet_officers o WHERE LOWER(o.name) = LOWER(v.name)
 );
 
 -- 3. Bersihkan duplikat mall hasil seed (loc-*) jika 5 mall asli sudah ada di public.malls

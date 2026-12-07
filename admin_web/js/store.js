@@ -20,19 +20,20 @@ const ParveStore = (() => {
       valetFee: 35000,
       hourlyRate: 5000,
       defaultDurationMinutes: 120,
-      warningThresholdMinutes: 15,
-      extensionStepMinutes: 30,
+      warningThresholdMinutes: 30,
+      extensionStepMinutes: 60,
       extensionFee: 15000,
       overtimeHourlyRate: 20000,
       pricingRuleV2: true,
+      pricingRuleV3: true,
     },
     malls: [],
     officers: [
-      { id: "off-1", name: "Andi Saputra", mallName: "Senayan City" },
-      { id: "off-2", name: "Budi Santoso", mallName: "Grand Indonesia" },
-      { id: "off-3", name: "Rizky Pratama", mallName: "PIM 2" },
-      { id: "off-4", name: "Fajar Nugroho", mallName: "Summarecon Mall Bekasi" },
-      { id: "off-5", name: "Hendra Wijaya", mallName: "Pacific Place Jakarta" },
+      { id: "off-1", name: "Andi Saputra", officerId: "PET-0810-00", email: "andi.saputra@parve.id", uniqueCode: "PV-1122", mallName: "Summarecon Mall Bekasi", shift: "Shift 08.00–22.00 WIB" },
+      { id: "off-2", name: "Budi Santoso", officerId: "PET-0810-03", email: "budi.santoso@parve.id", uniqueCode: "PV-3344", mallName: "Grand Indonesia", shift: "Shift 08.00–22.00 WIB" },
+      { id: "off-3", name: "Dimas Pratama", officerId: "PET-0810-04", email: "dimas.pratama@parve.id", uniqueCode: "PV-5566", mallName: "PIM 2", shift: "Shift 08.00–22.00 WIB" },
+      { id: "off-4", name: "Fajar Hidayat", officerId: "PET-0810-02", email: "fajar.hidayat@parve.id", uniqueCode: "PV-9900", mallName: "Senayan City", shift: "Shift 08.00–22.00 WIB" },
+      { id: "off-5", name: "Rizky Saputra", officerId: "PET-0810-01", email: "rizky.saputra@parve.id", uniqueCode: "PV-7788", mallName: "Pacific Place Jakarta", shift: "Shift 08.00–22.00 WIB" },
     ],
     tickets: [],
     transactions: [],
@@ -50,10 +51,13 @@ const ParveStore = (() => {
       const parsed = JSON.parse(raw);
       if (parsed?.settings) {
         state.settings = { ...state.settings, ...parsed.settings };
-        if (!parsed.settings.pricingRuleV2) {
+        if (!parsed.settings.pricingRuleV3) {
+          state.settings.warningThresholdMinutes = 30;
+          state.settings.extensionStepMinutes = 60;
           state.settings.extensionFee = 15000;
           state.settings.overtimeHourlyRate = 20000;
           state.settings.pricingRuleV2 = true;
+          state.settings.pricingRuleV3 = true;
         }
       }
       if (Array.isArray(parsed?.tickets)) {
@@ -414,47 +418,64 @@ const ParveStore = (() => {
     },
 
     trxFromDb: (r, profilesByEmail = {}) => {
-      const amount = r.amount !== undefined ? Number(r.amount) : parseCurrencyNumber(r.amount_text);
+      const amount = r.amount !== undefined && Number(r.amount) > 0
+        ? Number(r.amount)
+        : parseCurrencyNumber(r.amount_text);
       const rawTitle = String(r.title || "").toLowerCase();
       const type =
         r.is_credit || rawTitle.includes("isi") || rawTitle.includes("top")
           ? "Isi saldo"
-          : rawTitle.includes("parkir") || rawTitle.includes("gedung")
-          ? "Parkir gedung"
           : "Layanan valet";
+
+      const rawSub = String(r.subtitle || "");
+      const subLower = rawSub.toLowerCase();
+      let detectedMethod = r.payment_method || "";
+      if (!detectedMethod) {
+        if (subLower.includes("qris")) detectedMethod = "QRIS";
+        else if (subLower.includes("gopay")) detectedMethod = "GoPay";
+        else if (subLower.includes("shopeepay")) detectedMethod = "ShopeePay";
+        else if (subLower.includes("ovo")) detectedMethod = "OVO";
+        else if (subLower.includes("bca")) detectedMethod = "BCA";
+        else if (subLower.includes("bri")) detectedMethod = "BRI";
+        else if (subLower.includes("mandiri")) detectedMethod = "Mandiri";
+        else detectedMethod = r.is_credit ? "BCA" : "Dompet PARVE";
+      }
 
       const owner = r.user_email ? emailToName(r.user_email, profilesByEmail) : "";
       const subtitle =
-        r.subtitle && owner && !r.subtitle.includes(owner)
-          ? `${r.subtitle} • ${owner}`
-          : r.subtitle || r.title || "-";
+        rawSub && owner && !rawSub.toLowerCase().includes(owner.toLowerCase())
+          ? `${rawSub} • ${owner}`
+          : rawSub || r.title || "-";
 
       return {
         id: r.trx_code || "TRX-" + String(r.id || "").slice(0, 8).toUpperCase(),
         date: formatShortDate(r.created_at),
         type,
         subtitle,
-        method: r.payment_method || (r.is_credit ? "BCA" : "Dompet PARVE"),
+        method: detectedMethod,
         amount,
       };
     },
 
     profileFromDb: (p, vehiclesByEmail = {}) => {
-      const v = (vehiclesByEmail[String(p.email || "").toLowerCase().trim()] || [])[0];
+      const list = vehiclesByEmail[String(p.email || "").toLowerCase().trim()] || [];
+      const v = list.find((item) => item.is_primary) || list[0];
       return {
         id: p.id,
         fullName: p.full_name ?? "Pelanggan",
         phone: p.phone ?? "-",
         email: p.email ?? "-",
         walletBalance: Number(p.wallet_balance ?? 0),
+        profilePhotoBase64: p.profile_photo_base64 || null,
         vehicle: v
           ? {
               id: v.id,
               name: v.name,
               plateNumber: v.plate_number,
+              photoBase64: v.photo_base64 || null,
               specs: `${v.color || ""} • ${v.year || ""}${v.size_category ? " (" + v.size_category.toUpperCase() + ")" : ""}`.trim(),
             }
-          : { name: "Belum ada kendaraan", plateNumber: "-", specs: "-" },
+          : { name: "Belum ada kendaraan", plateNumber: "-", photoBase64: null, specs: "-" },
       };
     },
   };
@@ -554,7 +575,9 @@ const ParveStore = (() => {
       });
 
       if (Array.isArray(profilesRes.data)) {
-        state.users = profilesRes.data.map((p) => Mappers.profileFromDb(p, vehiclesByEmail));
+        state.users = profilesRes.data
+          .filter((p) => String(p.role || "user").toLowerCase() !== "petugas")
+          .map((p) => Mappers.profileFromDb(p, vehiclesByEmail));
       }
 
       if (Array.isArray(mallsRes.data)) {
@@ -637,11 +660,38 @@ const ParveStore = (() => {
       hasCompletedInitialPull = true;
 
       if (Array.isArray(officersRes.data) && officersRes.data.length > 0) {
-        state.officers = officersRes.data.map((o) => ({
-          id: o.id,
-          name: o.name,
-          mallName: o.mall_name || "Senayan City",
-        }));
+        const officerProfilesByName = {};
+        (profilesRes.data || [])
+          .filter((p) => String(p.role || "").toLowerCase() === "petugas")
+          .forEach((p) => {
+            const key = String(p.full_name || "").toLowerCase().trim();
+            if (key) officerProfilesByName[key] = p;
+          });
+        const defaultMetaByName = {
+          "andi saputra": { officerId: "PET-0810-00", email: "andi.saputra@parve.id", uniqueCode: "PV-1122" },
+          "budi santoso": { officerId: "PET-0810-03", email: "budi.santoso@parve.id", uniqueCode: "PV-3344" },
+          "dimas pratama": { officerId: "PET-0810-04", email: "dimas.pratama@parve.id", uniqueCode: "PV-5566" },
+          "fajar hidayat": { officerId: "PET-0810-02", email: "fajar.hidayat@parve.id", uniqueCode: "PV-9900" },
+          "rizky saputra": { officerId: "PET-0810-01", email: "rizky.saputra@parve.id", uniqueCode: "PV-7788" },
+        };
+
+        state.officers = officersRes.data.map((o) => {
+          const nameKey = String(o.name || "").toLowerCase().trim();
+          const prof = officerProfilesByName[nameKey];
+          const metaParts = String(prof?.phone || "").includes("|")
+            ? String(prof.phone).split("|")
+            : [];
+          const def = defaultMetaByName[nameKey] || {};
+          return {
+            id: o.id,
+            name: o.name,
+            officerId: o.officer_id || metaParts[0] || def.officerId || "PET-0810-05",
+            email: o.email || prof?.email || def.email || `${nameKey.replace(/\s+/g, ".")}@parve.id`,
+            uniqueCode: o.unique_code || metaParts[1] || def.uniqueCode || "PV-7788",
+            mallName: o.mall_name || metaParts[2] || "Summarecon Mall Bekasi",
+            shift: o.shift || "Shift 08.00–22.00 WIB",
+          };
+        });
       }
 
       saveState(state);
@@ -802,21 +852,70 @@ const ParveStore = (() => {
   }
 
   async function addOfficerRemote(officer) {
-    if (!supabaseClient) return;
-    const { data } = await supabaseClient
-      .from(getTables().OFFICERS)
-      .insert({ name: officer.name, mall_name: officer.mallName, is_active: true })
+    if (!supabaseClient) return { ok: true, localOnly: true };
+    const T = getTables();
+
+    // 1. Simpan ke public.valet_officers (coba payload lengkap, fallback ke kolom dasar)
+    let res = await supabaseClient
+      .from(T.OFFICERS)
+      .insert({
+        name: officer.name,
+        mall_name: officer.mallName,
+        is_active: true,
+        email: officer.email,
+        officer_id: officer.officerId,
+        password: officer.password,
+        unique_code: officer.uniqueCode,
+        shift: officer.shift || "Shift 08.00–22.00 WIB",
+      })
       .select("*")
       .single();
-    if (data?.id) {
-      officer.id = data.id;
+
+    if (res.error) {
+      res = await supabaseClient
+        .from(T.OFFICERS)
+        .insert({
+          name: officer.name,
+          mall_name: officer.mallName,
+          is_active: true,
+        })
+        .select("*")
+        .single();
+    }
+
+    if (res.data?.id) {
+      officer.id = res.data.id;
       saveState(state);
     }
+
+    // 2. Simpan akun login petugas ke public.profiles (role = 'petugas')
+    //    agar langsung bisa dipakai login di Aplikasi Petugas PARVE
+    if (officer.email && officer.password) {
+      const metaPhone = `${officer.officerId || "PET-0810-05"}|${officer.uniqueCode || "PV-7788"}|${officer.mallName || "Summarecon Mall Bekasi"}`;
+      await supabaseClient.from(T.PROFILES).upsert({
+        full_name: officer.name,
+        email: officer.email.trim().toLowerCase(),
+        phone: metaPhone,
+        password: officer.password,
+        role: "petugas",
+        wallet_balance: 0,
+      });
+    }
+
+    return { ok: !res.error };
   }
 
-  async function deleteOfficerRemote(id) {
+  async function deleteOfficerRemote(id, email) {
     if (!supabaseClient) return;
-    await supabaseClient.from(getTables().OFFICERS).delete().eq("id", id);
+    const T = getTables();
+    await supabaseClient.from(T.OFFICERS).delete().eq("id", id);
+    if (email) {
+      await supabaseClient
+        .from(T.PROFILES)
+        .delete()
+        .eq("email", String(email).trim().toLowerCase())
+        .eq("role", "petugas");
+    }
   }
 
   // Helpers Format & Kalkulasi
@@ -835,7 +934,17 @@ const ParveStore = (() => {
     return `${days[d.getDay()]}, ${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()} • ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} WIB`;
   }
 
+  function isTicketWaitingForParking(t) {
+    if (!t || !t.isActive) return false;
+    const s = String(t.statusText || "").toLowerCase();
+    const a = String(t.parkingArea || "").toLowerCase();
+    return s.includes("menunggu") || s.includes("drop") || a.includes("menunggu");
+  }
+
   function getElapsedSeconds(t) {
+    if (isTicketWaitingForParking(t)) {
+      return 0;
+    }
     if (!t.isActive && t.frozenElapsedSeconds !== null && t.frozenElapsedSeconds !== undefined) {
       return Math.max(0, Number(t.frozenElapsedSeconds));
     }
@@ -850,22 +959,25 @@ const ParveStore = (() => {
 
   function getTicketTimeInfo(t) {
     const defaultMinutes = Math.max(1, Number(state.settings.defaultDurationMinutes || 120));
-    const warningMinutes = Math.max(1, Number(state.settings.warningThresholdMinutes || 15));
+    const warningMinutes = Math.max(1, Number(state.settings.warningThresholdMinutes || 30));
     const extendedMinutes = Math.max(0, Number(t.extendedMinutes || 0));
     const hasCustomBooked = t.bookedDurationMinutes != null && Number(t.bookedDurationMinutes) > 0;
+    const isWaiting = isTicketWaitingForParking(t);
 
     let baseMinutes = hasCustomBooked ? Number(t.bookedDurationMinutes) : defaultMinutes;
     let totalAllowedMinutes = Math.max(1, baseMinutes + extendedMinutes);
     let expiresAtMs = t.parkingStartedAt + totalAllowedMinutes * 60 * 1000;
 
-    if (!hasCustomBooked && extendedMinutes === 0 && t.expiresAtMs && !isNaN(t.expiresAtMs)) {
+    if (!isWaiting && !hasCustomBooked && extendedMinutes === 0 && t.expiresAtMs && !isNaN(t.expiresAtMs)) {
       expiresAtMs = t.expiresAtMs;
       totalAllowedMinutes = Math.max(1, Math.round((expiresAtMs - t.parkingStartedAt) / 60000));
     }
 
     const elapsedSeconds = getElapsedSeconds(t);
     const totalAllowedSeconds = totalAllowedMinutes * 60;
-    const remainingSeconds = t.isActive
+    const remainingSeconds = isWaiting
+      ? totalAllowedSeconds
+      : t.isActive
       ? Math.floor((expiresAtMs - Date.now()) / 1000)
       : totalAllowedSeconds - elapsedSeconds;
     const warningSeconds = warningMinutes * 60;
@@ -879,6 +991,11 @@ const ParveStore = (() => {
       timeState = "completed";
       label = "Selesai";
       badgeClass = "badge-muted";
+    } else if (isWaiting) {
+      timeState = "waiting";
+      label = "Menunggu Parkir";
+      badgeClass = "badge-gold";
+      alertText = "";
     } else if (remainingSeconds <= 0) {
       timeState = "expired";
       label = "Masuk Akumulasi";
@@ -897,7 +1014,7 @@ const ParveStore = (() => {
       extensionCount: Number(t.extensionCount || 0),
       totalAllowedMinutes,
       expiresAtMs,
-      expiresTimeText: formatTimeDot(new Date(expiresAtMs)),
+      expiresTimeText: isWaiting ? "Menunggu parkir" : formatTimeDot(new Date(expiresAtMs)),
       elapsedSeconds,
       remainingSeconds,
       timeState,
@@ -920,20 +1037,23 @@ const ParveStore = (() => {
     );
     const totalAllowedSeconds = info.totalAllowedMinutes * 60;
     const elapsedSeconds = info.elapsedSeconds;
-    const withinLimitSeconds = Math.min(elapsedSeconds, totalAllowedSeconds);
-    const baseHours = withinLimitSeconds <= 0 ? 1 : Math.max(1, Math.ceil(withinLimitSeconds / 3600));
+    const baseHours = Math.max(1, Math.ceil(info.baseMinutes / 60));
     const baseFee = baseHours * hourlyRate;
 
-    const overtimeSeconds = t.isActive
-      ? Math.max(0, -info.remainingSeconds)
-      : Math.max(0, elapsedSeconds - totalAllowedSeconds);
+    const overtimeSeconds =
+      info.timeState === "waiting"
+        ? 0
+        : t.isActive
+        ? Math.max(0, -info.remainingSeconds)
+        : Math.max(0, elapsedSeconds - totalAllowedSeconds);
     const overtimeHours = overtimeSeconds > 0 ? Math.max(1, Math.ceil(overtimeSeconds / 3600)) : 0;
     const overtimeFee = overtimeHours * overtimeHourlyRate;
 
     const extensionCount = info.extensionCount;
     const historyFee = (t.extensionHistory || []).reduce((sum, h) => sum + Number(h.fee || 0), 0);
+    const extHours = info.extendedMinutes > 0 ? Math.ceil(info.extendedMinutes / 60) : extensionCount;
     const extensionFeeTotal =
-      historyFee > 0 ? historyFee : extensionCount * Number(state.settings.extensionFee ?? 15000);
+      historyFee > 0 ? historyFee : extHours * Number(state.settings.extensionFee ?? 15000);
 
     return {
       hourlyRate,

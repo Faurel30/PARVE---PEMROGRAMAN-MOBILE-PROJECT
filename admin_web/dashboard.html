@@ -110,14 +110,14 @@
           <div class="card">
             <div class="card-header wrap">
               <div>
-                <h3>Manajemen Tiket Parkir &amp; Valet</h3>
-                <p class="muted-text">Pantau durasi parkir real-time, perbarui status, dan selesaikan pengambilan kendaraan.</p>
+                <h3>Pemantauan Tiket Parkir &amp; Valet</h3>
+                <p class="muted-text">Pantau durasi parkir, status kendaraan, dan total biaya secara real-time (mode pemantauan).</p>
               </div>
               <div class="toolbar">
                 <select id="filterTicketStatus" class="input-select">
                   <option value="all">Semua Status</option>
                   <option value="active">Aktif Saja</option>
-                  <option value="Diserahkan ke petugas">Diserahkan ke petugas</option>
+                  <option value="Menunggu Parkir">Menunggu Parkir</option>
                   <option value="Terparkir aman">Terparkir aman</option>
                   <option value="Menuju lobi penjemputan">Menuju lobi penjemputan</option>
                   <option value="Selesai">Selesai (Riwayat)</option>
@@ -166,13 +166,12 @@
             <div class="card-header wrap">
               <div>
                 <h3>Riwayat Transaksi &amp; Pembayaran</h3>
-                <p class="muted-text">Data transaksi layanan valet, parkir gedung, dan isi saldo Dompet PARVE.</p>
+                <p class="muted-text">Data transaksi layanan valet dan isi saldo Dompet PARVE.</p>
               </div>
               <div class="toolbar">
                 <select id="filterTrxType" class="input-select">
                   <option value="all">Semua Jenis</option>
                   <option value="Layanan valet">Layanan valet</option>
-                  <option value="Parkir gedung">Parkir gedung</option>
                   <option value="Isi saldo">Isi saldo</option>
                 </select>
                 <select id="filterTrxMethod" class="input-select">
@@ -214,7 +213,7 @@
             <div class="card-header">
               <div>
                 <h3>Pengguna &amp; Kendaraan Terdaftar</h3>
-                <p class="muted-text">Kelola data pelanggan, kendaraan utama, dan top-up saldo Dompet PARVE.</p>
+                <p class="muted-text">Pantau data pelanggan, kendaraan utama, dan saldo Dompet PARVE (top-up dilakukan pelanggan melalui Midtrans).</p>
               </div>
             </div>
 
@@ -227,7 +226,6 @@
                     <th>Kendaraan Utama</th>
                     <th>Plat Nomor</th>
                     <th>Saldo Dompet PARVE</th>
-                    <th>Aksi</th>
                   </tr>
                 </thead>
                 <tbody id="usersTableBody"></tbody>
@@ -294,15 +292,43 @@
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h3>Daftar Petugas Valet</h3>
-                  <p class="muted-text">Petugas terverifikasi yang ditugaskan di mall PARVE.</p>
+                  <h3>Daftar &amp; Akun Petugas Valet</h3>
+                  <p class="muted-text">Buat akun petugas resmi agar dapat langsung login di Aplikasi Petugas PARVE.</p>
                 </div>
               </div>
 
-              <form id="officerForm" class="inline-form">
-                <input type="text" id="newOfficerName" placeholder="Nama petugas baru..." required />
-                <select id="newOfficerMall" class="input-select" required></select>
-                <button type="submit" class="btn btn-gold btn-sm">Tambah</button>
+              <form id="officerForm" class="stack-form" style="margin-bottom:14px;">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="newOfficerName">Nama Lengkap Petugas</label>
+                    <input type="text" id="newOfficerName" placeholder="contoh: Bima Pratama" required />
+                  </div>
+                  <div class="form-group">
+                    <label for="newOfficerCodeId">ID Petugas / NIP</label>
+                    <input type="text" id="newOfficerCodeId" placeholder="contoh: PET-0810-05" required />
+                  </div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="newOfficerEmail">Email Dinas Petugas</label>
+                    <input type="email" id="newOfficerEmail" placeholder="contoh: bima.pratama@parve.id" required />
+                  </div>
+                  <div class="form-group">
+                    <label for="newOfficerMall">Lokasi Penempatan Mall</label>
+                    <select id="newOfficerMall" class="input-select" required></select>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="newOfficerPassword">Kata Sandi Login</label>
+                    <input type="password" id="newOfficerPassword" placeholder="Minimal 6 karakter" minlength="6" required />
+                  </div>
+                  <div class="form-group">
+                    <label for="newOfficerUniqueCode">Kode Otorisasi Shift</label>
+                    <input type="text" id="newOfficerUniqueCode" placeholder="contoh: PV-6677" style="text-transform:uppercase;" required />
+                  </div>
+                </div>
+                <button type="submit" class="btn btn-gold btn-sm">+ Daftarkan Akun Petugas</button>
               </form>
 
               <div id="officersList" class="officers-list"></div>

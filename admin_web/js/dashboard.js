@@ -161,6 +161,9 @@ function initParveDashboard() {
 
   function formatRemainingText(t, info) {
     if (!t.isActive) return `Batas ${info.totalAllowedMinutes} mnt • Selesai`;
+    if (info.timeState === "waiting") {
+      return `Menunggu petugas memarkirkan • Kuota ${info.totalAllowedMinutes} mnt`;
+    }
     const extTag = info.extendedMinutes > 0 ? ` (+${info.extendedMinutes} mnt)` : "";
     if (info.remainingSeconds <= 0) {
       const f = getTicketFeeBreakdown(t);
@@ -345,7 +348,6 @@ function initParveDashboard() {
           <td>
             <div class="action-group">
               <button class="btn btn-subtle btn-sm" data-detail-ticket="${t.id}" type="button">Detail</button>
-              ${t.isActive ? `<button class="btn btn-gold btn-sm" data-complete-ticket="${t.id}" type="button">Selesaikan</button>` : ""}
             </div>
           </td>
         </tr>
@@ -392,14 +394,6 @@ function initParveDashboard() {
                 <div class="progress-fill ${avail === 0 ? "full" : ""}" style="width:${pct}%"></div>
               </div>
             </div>
-            <div class="mall-controls">
-              <span class="muted-text">Ubah Slot Terisi:</span>
-              <div class="action-group">
-                <button class="btn btn-subtle btn-sm" data-slot-delta="-1" data-mall-id="${m.id}" type="button">-1</button>
-                <button class="btn btn-subtle btn-sm" data-slot-delta="1" data-mall-id="${m.id}" type="button">+1</button>
-                <button class="btn btn-subtle btn-sm" data-slot-reset="${m.id}" type="button">Reset</button>
-              </div>
-            </div>
           </div>
         `;
       })
@@ -419,17 +413,17 @@ function initParveDashboard() {
       <div class="kpi-card hero">
         <span class="kpi-label">Pendapatan Layanan Valet</span>
         <span class="kpi-value">${formatRupiah(sumByType("Layanan valet"))}</span>
-        <span class="kpi-sub">Tarif aktif ${formatRupiah(state.settings.valetFee)}/sesi</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">Pendapatan Parkir Gedung</span>
-        <span class="kpi-value">${formatRupiah(sumByType("Parkir gedung"))}</span>
-        <span class="kpi-sub">Tarif ${formatRupiah(state.settings.hourlyRate)}/jam • Akumulasi ${formatRupiah(state.settings.overtimeHourlyRate ?? 20000)}/jam</span>
+        <span class="kpi-sub">Valet ${formatRupiah(state.settings.valetFee)} • Extend ${formatRupiah(state.settings.extensionFee ?? 15000)}/jam • Akumulasi ${formatRupiah(state.settings.overtimeHourlyRate ?? 20000)}/jam</span>
       </div>
       <div class="kpi-card">
         <span class="kpi-label">Total Top-Up Dompet PARVE</span>
         <span class="kpi-value">${formatRupiah(sumByType("Isi saldo"))}</span>
         <span class="kpi-sub">Saldo masuk pelanggan</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Total Transaksi Tercatat</span>
+        <span class="kpi-value">${state.transactions.length}</span>
+        <span class="kpi-sub">Tersinkronisasi real-time dari Supabase</span>
       </div>
     `;
 
@@ -477,10 +471,21 @@ function initParveDashboard() {
         <tr>
           <td><strong>${escapeHtml(u.fullName)}</strong></td>
           <td><div>${escapeHtml(u.phone)}</div><div class="muted-text">${escapeHtml(u.email)}</div></td>
-          <td><strong>${escapeHtml(u.vehicle.name)}</strong><div class="muted-text">${escapeHtml(u.vehicle.specs)}</div></td>
+          <td>
+            <div style="display:flex;align-items:center;gap:10px;">
+              ${
+                u.vehicle.photoBase64
+                  ? `<img src="data:image/jpeg;base64,${escapeHtml(u.vehicle.photoBase64)}" alt="${escapeHtml(u.vehicle.name)}" style="width:48px;height:34px;object-fit:cover;border-radius:7px;border:1px solid var(--border);flex-shrink:0;" />`
+                  : ""
+              }
+              <div>
+                <strong>${escapeHtml(u.vehicle.name)}</strong>
+                <div class="muted-text">${escapeHtml(u.vehicle.specs)}</div>
+              </div>
+            </div>
+          </td>
           <td><span class="badge badge-muted">${escapeHtml(u.vehicle.plateNumber)}</span></td>
           <td><strong>${formatRupiah(u.walletBalance)}</strong></td>
-          <td><button class="btn btn-gold btn-sm" data-topup-user="${u.id}" type="button">+ Isi Saldo</button></td>
         </tr>
       `
       )
@@ -522,12 +527,12 @@ function initParveDashboard() {
         <div class="kpi-card">
           <span class="kpi-label">Mulai Expired / Akumulasi</span>
           <span class="kpi-value" style="color:${alertTickets.length ? "var(--danger-text)" : "inherit"}">${alertTickets.length}</span>
-          <span class="kpi-sub">Peringatan ${settings.warningThresholdMinutes || 15} mnt • Akumulasi ${formatRupiah(settings.overtimeHourlyRate ?? 20000)}/jam</span>
+          <span class="kpi-sub">Peringatan ${settings.warningThresholdMinutes || 30} mnt • Akumulasi ${formatRupiah(settings.overtimeHourlyRate ?? 20000)}/jam</span>
         </div>
         <div class="kpi-card">
           <span class="kpi-label">User Extend Waktu</span>
           <span class="kpi-value">${extendedTickets.length}</span>
-          <span class="kpi-sub">+${settings.extensionStepMinutes || 30} mnt / extend (${formatRupiah(settings.extensionFee ?? 15000)})</span>
+          <span class="kpi-sub">+${settings.extensionStepMinutes || 60} mnt / extend (${formatRupiah(settings.extensionFee ?? 15000)})</span>
         </div>
       `;
     }
@@ -579,11 +584,6 @@ function initParveDashboard() {
               <td><span class="badge ${info.badgeClass}" data-time-status-id="${t.id}">${escapeHtml(info.label)}</span></td>
               <td>
                 <div class="action-group">
-                  ${
-                    t.isActive
-                      ? `<button class="btn btn-gold btn-sm" data-extend-ticket="${t.id}" type="button">+${settings.extensionStepMinutes || 30} mnt (${formatRupiah(settings.extensionFee ?? 15000)})</button>`
-                      : ""
-                  }
                   <button class="btn btn-subtle btn-sm" data-detail-ticket="${t.id}" type="button">Detail</button>
                 </div>
               </td>
@@ -644,8 +644,8 @@ function initParveDashboard() {
     if (valetEl && document.activeElement !== valetEl) valetEl.value = settings.valetFee;
     if (hourlyEl && document.activeElement !== hourlyEl) hourlyEl.value = settings.hourlyRate;
     if (defDurEl && document.activeElement !== defDurEl) defDurEl.value = settings.defaultDurationMinutes || 120;
-    if (warnEl && document.activeElement !== warnEl) warnEl.value = settings.warningThresholdMinutes || 15;
-    if (stepEl && document.activeElement !== stepEl) stepEl.value = settings.extensionStepMinutes || 30;
+    if (warnEl && document.activeElement !== warnEl) warnEl.value = settings.warningThresholdMinutes || 30;
+    if (stepEl && document.activeElement !== stepEl) stepEl.value = settings.extensionStepMinutes || 60;
     if (extFeeEl && document.activeElement !== extFeeEl) extFeeEl.value = settings.extensionFee ?? 15000;
     if (overtimeEl && document.activeElement !== overtimeEl) {
       overtimeEl.value = settings.overtimeHourlyRate ?? 20000;
@@ -656,10 +656,11 @@ function initParveDashboard() {
         (o) => `
         <div class="officer-item">
           <div>
-            <strong>${escapeHtml(o.name)}</strong>
-            <div class="muted-text">Penempatan: ${escapeHtml(o.mallName)}</div>
+            <strong>${escapeHtml(o.name)}</strong> <span class="badge badge-gold" style="margin-left:4px;">${escapeHtml(o.officerId || "PET-0810")}</span>
+            <div class="muted-text">Penempatan: ${escapeHtml(o.mallName)} • ${escapeHtml(o.shift || "Shift 08.00–22.00 WIB")}</div>
+            <div class="muted-text">Login: <strong>${escapeHtml(o.email || "-")}</strong> • Kode Shift: <strong>${escapeHtml(o.uniqueCode || "PV-7788")}</strong></div>
           </div>
-          <button class="btn btn-danger btn-sm" data-delete-officer="${o.id}" type="button">Hapus</button>
+          <button class="btn btn-danger btn-sm" data-delete-officer="${o.id}" data-officer-email="${escapeHtml(o.email || "")}" type="button">Hapus</button>
         </div>
       `
       )
@@ -745,6 +746,25 @@ function initParveDashboard() {
     const info = getTicketTimeInfo(ticket);
     const stepMinutes = Number(state.settings.extensionStepMinutes || 30);
 
+    const statusLower = String(ticket.statusText || "").toLowerCase();
+    const currentStage = !ticket.isActive || statusLower.includes("selesai")
+      ? 4
+      : statusLower.includes("lobi") || statusLower.includes("jemput") || statusLower.includes("ambil")
+      ? 3
+      : info.timeState === "waiting" || statusLower.includes("menunggu") || statusLower.includes("drop")
+      ? 1
+      : 2;
+
+    const stagePill = (stepNum, label) => {
+      const cls =
+        stepNum < currentStage
+          ? "badge badge-green"
+          : stepNum === currentStage
+          ? "badge badge-gold"
+          : "badge badge-muted";
+      return `<span class="${cls}" style="padding:5px 10px;">${stepNum}. ${label}</span>`;
+    };
+
     document.getElementById("detailTicketCode").textContent = ticket.ticketCode;
     document.getElementById("detailTicketSubtitle").textContent = `${ticket.locationName} • ${ticket.parkingArea}`;
     document.getElementById("detailModalBody").innerHTML = `
@@ -754,33 +774,35 @@ function initParveDashboard() {
           <strong>${escapeHtml(ticket.userName)}</strong>
           <div>${escapeHtml(ticket.vehicleName)} (${escapeHtml(ticket.plateNumber)})</div>
           <div class="muted-text">${escapeHtml(ticket.vehicleSpecs)}</div>
+          <div class="muted-text">Petugas: <strong>${escapeHtml(ticket.valetOfficerName)}</strong></div>
         </div>
         <div class="detail-box">
           <small>Durasi, Batas Waktu &amp; Biaya Parkir</small>
           <div class="stopwatch-pill" data-stopwatch-id="${ticket.id}">${formatStopwatch(getElapsedSeconds(ticket))}</div>
           <div data-fee-id="${ticket.id}">${escapeHtml(formatTicketFeeLine(ticket))}</div>
           <div class="remaining-text ${remainingToneClass(info)}" data-remaining-id="${ticket.id}">${escapeHtml(formatRemainingText(ticket, info))}</div>
-          <div class="muted-text">Masuk ${formatTimeDot(new Date(ticket.parkingStartedAt))} WIB • Target selesai ${info.expiresTimeText} WIB</div>
+          <div class="muted-text">${info.timeState === "waiting" ? "Menunggu petugas memarkirkan kendaraan (timer belum berjalan)" : `Masuk ${formatTimeDot(new Date(ticket.parkingStartedAt))} WIB • Target selesai ${info.expiresTimeText} WIB`}</div>
           <div class="muted-text">Extend: ${formatRupiah(state.settings.extensionFee ?? 15000)} • Akumulasi lewat waktu: ${formatRupiah(state.settings.overtimeHourlyRate ?? 20000)}/jam</div>
           <div class="muted-text">Valet (${formatRupiah(ticket.valetFeeAmount)}) • ${escapeHtml(ticket.valetPaymentMethod)}</div>
         </div>
       </div>
-      ${
-        ticket.isActive
-          ? `
-        <div class="detail-box" style="margin-bottom:14px;">
-          <small>Perbarui Tahap Perjalanan &amp; Extend Waktu</small>
-          <div class="action-group" style="margin-top:8px;">
-            <button class="btn btn-subtle btn-sm" data-set-status="Diserahkan ke petugas" data-tid="${ticket.id}" type="button">1. Diserahkan</button>
-            <button class="btn btn-subtle btn-sm" data-set-status="Terparkir aman" data-tid="${ticket.id}" type="button">2. Terparkir Aman</button>
-            <button class="btn btn-subtle btn-sm" data-set-status="Menuju lobi penjemputan" data-tid="${ticket.id}" type="button">3. Menuju Lobi</button>
-            <button class="btn btn-subtle btn-sm" data-extend-ticket="${ticket.id}" type="button">+ Extend (${stepMinutes} mnt • ${formatRupiah(state.settings.extensionFee ?? 15000)})</button>
-            <button class="btn btn-gold btn-sm" data-complete-ticket="${ticket.id}" type="button">4. Selesaikan &amp; Bayar</button>
-          </div>
+      <div class="detail-box" style="margin-bottom:14px;">
+        <small>Pemantauan Tahap Perjalanan &amp; Status Waktu (Read-Only)</small>
+        <div class="action-group" style="margin-top:8px;flex-wrap:wrap;gap:6px;">
+          ${stagePill(1, "Menunggu Parkir")}
+          ${stagePill(2, "Terparkir Aman")}
+          ${stagePill(3, "Menuju Lobi")}
+          ${stagePill(4, "Selesai")}
+          ${
+            info.extendedMinutes > 0
+              ? `<span class="badge badge-gold" style="padding:5px 10px;">Extend +${info.extendedMinutes} mnt (${info.extensionCount}x)</span>`
+              : ""
+          }
         </div>
-      `
-          : ""
-      }
+        <div class="muted-text" style="margin-top:8px;">
+          Mode pemantauan Admin: perubahan status kendaraan dilakukan oleh Petugas di lapangan dan perpanjangan waktu dilakukan oleh Pelanggan.
+        </div>
+      </div>
       ${
         ticket.extensionHistory && ticket.extensionHistory.length
           ? `
@@ -987,12 +1009,13 @@ function initParveDashboard() {
     const delOfficerBtn = e.target.closest("[data-delete-officer]");
     if (delOfficerBtn) {
       const id = delOfficerBtn.dataset.deleteOfficer;
+      const email = delOfficerBtn.dataset.officerEmail || "";
       const state = getState();
       state.officers = state.officers.filter((o) => o.id !== id);
       saveState(state);
-      deleteOfficerRemote(id);
+      deleteOfficerRemote(id, email);
       renderAll();
-      showToast("Petugas berhasil dihapus.");
+      showToast("Akun petugas berhasil dihapus.");
     }
   });
 
@@ -1058,20 +1081,37 @@ function initParveDashboard() {
     );
   });
 
-  document.getElementById("officerForm")?.addEventListener("submit", (e) => {
+  document.getElementById("officerForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const name = document.getElementById("newOfficerName").value.trim();
+    const officerId = document.getElementById("newOfficerCodeId").value.trim().toUpperCase();
+    const email = document.getElementById("newOfficerEmail").value.trim().toLowerCase();
     const mallName = document.getElementById("newOfficerMall").value;
-    if (!name) return;
+    const password = document.getElementById("newOfficerPassword").value.trim();
+    const uniqueCode = document.getElementById("newOfficerUniqueCode").value.trim().toUpperCase();
+
+    if (!name || !officerId || !email || password.length < 6 || !uniqueCode) {
+      showToast("Mohon lengkapi seluruh data akun petugas (kata sandi minimal 6 karakter).");
+      return;
+    }
 
     const state = getState();
-    const officer = { id: `off-${Date.now()}`, name, mallName };
+    const officer = {
+      id: `off-${Date.now()}`,
+      name,
+      officerId,
+      email,
+      mallName,
+      password,
+      uniqueCode,
+      shift: "Shift 08.00–22.00 WIB",
+    };
     state.officers.push(officer);
     saveState(state);
-    addOfficerRemote(officer);
+    await addOfficerRemote(officer);
     e.target.reset();
     renderAll();
-    showToast(`Petugas ${name} ditambahkan.`);
+    showToast(`Akun petugas ${name} (${email} • ${uniqueCode}) siap digunakan login di Aplikasi Petugas.`);
   });
 
   // HANDLER PAGE PENGATURAN DATABASE
