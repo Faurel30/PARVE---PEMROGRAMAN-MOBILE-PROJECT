@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/app_colors.dart';
@@ -5,7 +6,6 @@ import '../models/auth_store.dart';
 import '../models/ticket_model.dart';
 import '../widgets/booking_step_header.dart';
 import '../widgets/ticket_card.dart';
-import '../widgets/vehicle_illustration.dart';
 import 'pengambilan_selesai_screen.dart';
 
 class KonfirmasiTerimaMobilScreen extends StatefulWidget {
@@ -32,6 +32,57 @@ class _KonfirmasiTerimaMobilScreenState
   bool _isKeyReceived = true;
   bool _isBelongingsChecked = true;
   bool _isSubmitting = false;
+  bool _hasAutoNavigated = false;
+  Timer? _syncTimer;
+
+  void _onSessionChanged() {
+    if (!mounted || _isSubmitting || _hasAutoNavigated) return;
+    final latestActive = AuthStore.findActiveTicketByCode(_ticket.ticketCode);
+    if (latestActive != null) {
+      setState(() => _ticket = latestActive);
+      widget.onTicketUpdated?.call(latestActive);
+      return;
+    }
+
+    // Jika sistem telah mengonfirmasi otomatis secara diam-diam setelah 15 menit,
+    // arahkan langsung ke halaman selesai tanpa notifikasi khusus ke user.
+    final finishedIdx = AuthStore.ticketHistory.indexWhere(
+      (h) => h.ticketCode == _ticket.ticketCode,
+    );
+    if (finishedIdx >= 0) {
+      _hasAutoNavigated = true;
+      final completed = AuthStore.ticketHistory[finishedIdx];
+      widget.onTicketUpdated?.call(completed);
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (context) => PengambilanSelesaiScreen(
+            ticket: completed,
+            remainingBalanceAfterPay: widget.remainingBalanceAfterPay,
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    AuthStore.sessionNotifier.addListener(_onSessionChanged);
+    AuthStore.checkOfficerHandoverStatus(_ticket.ticketCode);
+    _syncTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (mounted && !_isSubmitting && !_ticket.isOfficerCompleted) {
+        AuthStore.checkOfficerHandoverStatus(_ticket.ticketCode);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _syncTimer?.cancel();
+    AuthStore.sessionNotifier.removeListener(_onSessionChanged);
+    super.dispose();
+  }
 
   void _showContactOfficerSheet() {
     showModalBottomSheet(
@@ -125,7 +176,7 @@ class _KonfirmasiTerimaMobilScreenState
   }
 
   Future<void> _handleConfirmReceived() async {
-    if (_isSubmitting) return;
+    if (_isSubmitting || !_ticket.isOfficerCompleted) return;
     setState(() => _isSubmitting = true);
 
     final now = DateTime.now();
@@ -164,8 +215,12 @@ class _KonfirmasiTerimaMobilScreenState
 
   @override
   Widget build(BuildContext context) {
+    final bool isOfficerDone = _ticket.isOfficerCompleted;
     final bool canConfirm =
-        _isCheckingExterior && _isKeyReceived && _isBelongingsChecked;
+        isOfficerDone &&
+        _isCheckingExterior &&
+        _isKeyReceived &&
+        _isBelongingsChecked;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: AppColors.pageOverlayStyle,
@@ -206,6 +261,13 @@ class _KonfirmasiTerimaMobilScreenState
   }
 
   Widget _buildArrivalBanner() {
+    final bool isOfficerDone = _ticket.isOfficerCompleted;
+    final officer = AuthStore.officerByName(
+      _ticket.valetOfficerName,
+      fallbackMallName: _ticket.locationName,
+    );
+    final officerId = officer?.officerId ?? 'PET-0810-00';
+    final officerInitials = officer?.initials ?? 'PV';
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -236,7 +298,9 @@ class _KonfirmasiTerimaMobilScreenState
                 ),
                 child: Center(
                   child: Icon(
-                    Icons.car_rental_rounded,
+                    isOfficerDone
+                        ? Icons.car_rental_rounded
+                        : Icons.hourglass_top_rounded,
                     color: AppColors.goldButton,
                     size: 26,
                   ),
@@ -252,29 +316,35 @@ class _KonfirmasiTerimaMobilScreenState
                         Container(
                           width: 8,
                           height: 8,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF22C55E),
+                          decoration: BoxDecoration(
+                            color: isOfficerDone
+                                ? const Color(0xFF22C55E)
+                                : const Color(0xFFF5BE44),
                             shape: BoxShape.circle,
                           ),
                         ),
                         const SizedBox(width: 6),
                         Text(
-                          'MOBIL SIAP DI LOBI',
+                          isOfficerDone
+                              ? 'MOBIL SIAP DI LOBI'
+                              : 'MENUNGGU PETUGAS MENGANTAR',
                           style: TextStyle(
                             color: AppColors.goldText,
-                            fontSize: 11.2,
+                            fontSize: 10.8,
                             fontWeight: FontWeight.w800,
-                            letterSpacing: 1.2,
+                            letterSpacing: 1.1,
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 4),
-                    const Text(
-                      'Mobil Anda Telah Diantar!',
-                      style: TextStyle(
+                    Text(
+                      isOfficerDone
+                          ? 'Mobil Anda Telah Diantar!'
+                          : 'Mobil Sedang Disiapkan ke Lobi',
+                      style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 16.5,
+                        fontSize: 16.2,
                         fontWeight: FontWeight.w700,
                         letterSpacing: -0.2,
                       ),
@@ -284,7 +354,85 @@ class _KonfirmasiTerimaMobilScreenState
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
+          // Kartu ringkas identitas petugas pengantar (tampil langsung di atas layar untuk keamanan & pertanggungjawaban)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.goldButton.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(
+                color: AppColors.goldButton.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: AppColors.goldButton,
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    officerInitials,
+                    style: const TextStyle(
+                      color: AppColors.onGold,
+                      fontSize: 12.2,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isOfficerDone
+                            ? 'Diantar oleh Petugas Valet'
+                            : 'Sedang diantar oleh Petugas Valet',
+                        style: const TextStyle(
+                          color: Color(0xFFB5B8B2),
+                          fontSize: 10.6,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        '${_ticket.valetOfficerName} • $officerId',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13.4,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF22C55E).withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text(
+                    'Terverifikasi',
+                    style: TextStyle(
+                      color: Color(0xFF67D49B),
+                      fontSize: 10.0,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
@@ -301,10 +449,12 @@ class _KonfirmasiTerimaMobilScreenState
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'Petugas sudah menunggu di ${_ticket.pickupLobby}. Cocokkan plat nomor dan nomor tiket Anda.',
+                    isOfficerDone
+                        ? 'Petugas ${_ticket.valetOfficerName} telah menyelesaikan pengantaran di ${_ticket.pickupLobby}. Silakan periksa kendaraan lalu tekan konfirmasi penerimaan.'
+                        : 'Permintaan Anda sedang ditangani oleh ${_ticket.valetOfficerName}. Tombol konfirmasi akan aktif setelah petugas menyelesaikan pengantaran di ${_ticket.pickupLobby}.',
                     style: const TextStyle(
                       color: Color(0xFFD6D8D2),
-                      fontSize: 12.0,
+                      fontSize: 11.8,
                       height: 1.35,
                     ),
                   ),
@@ -312,6 +462,49 @@ class _KonfirmasiTerimaMobilScreenState
               ],
             ),
           ),
+          if (!isOfficerDone) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerRight,
+              child: GestureDetector(
+                onTap: () async {
+                  await AuthStore.checkOfficerHandoverStatus(
+                    _ticket.ticketCode,
+                  );
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF2D312C),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFF434841)),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.sync_rounded,
+                        size: 13,
+                        color: AppColors.goldText,
+                      ),
+                      SizedBox(width: 5),
+                      Text(
+                        'Segarkan status petugas',
+                        style: TextStyle(
+                          color: Color(0xFFE2E5DF),
+                          fontSize: 10.8,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -340,8 +533,10 @@ class _KonfirmasiTerimaMobilScreenState
                 ),
               ),
               StatusBadge(
-                text: 'Di Lobi Penjemputan',
-                isActive: true,
+                text: _ticket.isOfficerCompleted
+                    ? 'Di Lobi Penjemputan'
+                    : 'Sedang Diantar',
+                isActive: _ticket.isOfficerCompleted,
               ),
             ],
           ),
@@ -368,6 +563,21 @@ class _KonfirmasiTerimaMobilScreenState
             isHighlight: true,
           ),
           const SizedBox(height: 11),
+          Builder(
+            builder: (_) {
+              final officer = AuthStore.officerByName(
+                _ticket.valetOfficerName,
+                fallbackMallName: _ticket.locationName,
+              );
+              final idText = officer?.officerId ?? 'PET-0810-00';
+              return TicketDetailRow(
+                label: 'Petugas Pengantar',
+                value: '${_ticket.valetOfficerName} ($idText)',
+                isHighlight: true,
+              );
+            },
+          ),
+          const SizedBox(height: 11),
           TicketDetailRow(
             label: 'Waktu Pengantaran',
             value: _ticket.pickupTime.isNotEmpty
@@ -380,68 +590,148 @@ class _KonfirmasiTerimaMobilScreenState
   }
 
   Widget _buildOfficerCard() {
+    final officer = AuthStore.officerByName(
+      _ticket.valetOfficerName,
+      fallbackMallName: _ticket.locationName,
+    );
+    final officerId = officer?.officerId ?? 'PET-0810-00';
+    final shiftText = officer?.shift ?? 'Shift 08.00–22.00 WIB';
+    final mallPos = officer?.mallName ?? _ticket.locationName;
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.cardBorder),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: AppColors.surfaceSubtle,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(
-              Icons.how_to_reg_outlined,
-              color: AppColors.darkPrimary,
-              size: 22,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _ticket.valetOfficerName,
-                  style: TextStyle(
-                    color: AppColors.darkPrimary,
-                    fontSize: 14.0,
-                    fontWeight: FontWeight.w700,
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: AppColors.navPillBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  Icons.how_to_reg_outlined,
+                  color: AppColors.navActive,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            _ticket.valetOfficerName,
+                            style: TextStyle(
+                              color: AppColors.darkPrimary,
+                              fontSize: 14.4,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.badgeBg,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            officerId,
+                            style: TextStyle(
+                              color: AppColors.badgeGreen,
+                              fontSize: 10.0,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Petugas Pengantar • Pos $mallPos',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 11.4,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      shiftText,
+                      style: TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 11.0,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              GestureDetector(
+                onTap: _showContactOfficerSheet,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.goldButton.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'Hubungi',
+                    style: TextStyle(
+                      color: AppColors.navActive,
+                      fontSize: 12.2,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  'Petugas Valet Lapangan • Serah Terima Kunci',
-                  style: TextStyle(
-                    color: AppColors.textMuted,
-                    fontSize: 11.2,
+              ),
+            ],
+          ),
+          const SizedBox(height: 11),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceSubtle,
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.verified_user_outlined,
+                  size: 15,
+                  color: AppColors.navActive,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Identitas petugas pengantar tercatat otomatis pada tiket ${_ticket.ticketCode} sebagai bukti resmi pertanggungjawaban layanan PARVE.',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 11.0,
+                      height: 1.35,
+                    ),
                   ),
                 ),
               ],
-            ),
-          ),
-          GestureDetector(
-            onTap: _showContactOfficerSheet,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: AppColors.goldButton.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                'Hubungi',
-                style: TextStyle(
-                  color: AppColors.navActive,
-                  fontSize: 12.2,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
             ),
           ),
         ],
@@ -586,6 +876,7 @@ class _KonfirmasiTerimaMobilScreenState
 
   Widget _buildBottomConfirmBar(bool canConfirm) {
     final bottomPadding = MediaQuery.of(context).padding.bottom;
+    final bool isWaitingOfficer = !_ticket.isOfficerCompleted;
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
@@ -626,7 +917,9 @@ class _KonfirmasiTerimaMobilScreenState
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Icon(
-                        Icons.check_circle_outline_rounded,
+                        isWaitingOfficer
+                            ? Icons.lock_clock_outlined
+                            : Icons.check_circle_outline_rounded,
                         size: 20,
                         color: canConfirm
                             ? AppColors.onGold
@@ -634,12 +927,14 @@ class _KonfirmasiTerimaMobilScreenState
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        'Konfirmasi Mobil Sudah Diterima',
+                        isWaitingOfficer
+                            ? 'Menunggu Petugas Menyelesaikan...'
+                            : 'Konfirmasi Mobil Sudah Diterima',
                         style: TextStyle(
                           color: canConfirm
                               ? AppColors.onGold
                               : AppColors.textMuted,
-                          fontSize: 14.5,
+                          fontSize: 13.8,
                           fontWeight: FontWeight.w700,
                         ),
                       ),

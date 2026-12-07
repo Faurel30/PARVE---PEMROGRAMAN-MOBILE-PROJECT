@@ -52,6 +52,7 @@ class ParkingTicket {
   final List<VehicleJourneyStep> journeySteps;
   final bool isActive;
   final bool isPickupRequested;
+  final bool isOfficerCompleted;
   final DateTime? parkingStartedAt;
   final int? frozenElapsedSeconds;
 
@@ -88,12 +89,27 @@ class ParkingTicket {
     required this.journeySteps,
     this.isActive = true,
     this.isPickupRequested = false,
+    this.isOfficerCompleted = false,
     this.parkingStartedAt,
     this.frozenElapsedSeconds,
   });
 
+  /// True jika tiket sudah dibayar namun kendaraan belum diparkirkan oleh petugas
+  /// (masuk antrean "Mau Diparkir" di aplikasi petugas, timer belum berjalan)
+  bool get isWaitingForParking {
+    if (!isActive || isPickupRequested) return false;
+    final s = statusText.toLowerCase();
+    final a = parkingArea.toLowerCase();
+    return s.contains('menunggu') ||
+        s.contains('drop') ||
+        s.contains('antrean') ||
+        a.contains('menunggu');
+  }
+
   /// Total detik parkir yang sudah berjalan secara real-time (atau terkunci saat diambil)
+  /// Bernilai 0 selama mobil masih menunggu diparkirkan oleh petugas.
   int get liveElapsedSeconds {
+    if (isWaitingForParking) return 0;
     if (frozenElapsedSeconds != null) {
       return frozenElapsedSeconds!;
     }
@@ -101,7 +117,7 @@ class ParkingTicket {
       final diff = DateTime.now().difference(parkingStartedAt!).inSeconds;
       return diff < 0 ? 0 : diff;
     }
-    return parkingHours * 3600;
+    return isActive ? 0 : parkingHours * 3600;
   }
 
   /// Total kuota detik parkir yang sudah dibayar di awal + extend
@@ -122,9 +138,10 @@ class ParkingTicket {
   /// True jika waktu parkir prabayar sudah habis dan masuk ke biaya akumulasi
   bool get isOvertime => overtimeSeconds > 0;
 
-  /// True jika sisa waktu parkir <= 30 menit dan belum overtime
+  /// True jika sisa waktu parkir <= 30 menit dan belum overtime (hanya setelah mobil terparkir)
   bool get isExpiringSoon =>
       isActive &&
+      !isWaitingForParking &&
       !isPickupRequested &&
       !isOvertime &&
       remainingSeconds <= warningThresholdSeconds;
@@ -159,6 +176,9 @@ class ParkingTicket {
 
   /// Format teks durasi berjalan secara real-time (contoh: "1 jam 30 menit 14d")
   String get liveDurationText {
+    if (isWaitingForParking) {
+      return 'Menunggu petugas memarkirkan';
+    }
     if (!isActive && parkingStartedAt == null && frozenElapsedSeconds == null) {
       return currentDuration;
     }
@@ -177,6 +197,7 @@ class ParkingTicket {
 
   /// Format ringkas sisa waktu (contoh: "1 jam 42 mnt" atau "25 mnt 10d")
   String get remainingShortText {
+    if (isWaitingForParking) return 'Belum dimulai';
     if (isOvertime) return 'Waktu habis';
     final total = remainingSeconds;
     final h = total ~/ 3600;
@@ -193,7 +214,10 @@ class ParkingTicket {
 
   /// Jam berakhir kuota parkir prabayar (contoh: "17.30 WIB")
   String get expiresAtText {
-    final base = parkingStartedAt ?? DateTime.now();
+    if (isWaitingForParking || parkingStartedAt == null) {
+      return 'Menunggu parkir';
+    }
+    final base = parkingStartedAt!;
     final exp = base.add(Duration(hours: bookedHours < 1 ? 1 : bookedHours));
     final hh = exp.hour.toString().padLeft(2, '0');
     final mm = exp.minute.toString().padLeft(2, '0');
@@ -304,6 +328,10 @@ class ParkingTicket {
     int? parkingHours,
     int? bookedHours,
     int? extendedHours,
+    int? hourlyRate,
+    int? extendHourlyRate,
+    int? overtimeHourlyRate,
+    int? valetFeeAmount,
     int? walletBalance,
     String? parkingArea,
     String? shortSlot,
@@ -314,7 +342,9 @@ class ParkingTicket {
     List<VehicleJourneyStep>? journeySteps,
     bool? isActive,
     bool? isPickupRequested,
+    bool? isOfficerCompleted,
     DateTime? parkingStartedAt,
+    bool clearParkingStartedAt = false,
     int? frozenElapsedSeconds,
     bool clearFrozenElapsed = false,
   }) {
@@ -337,10 +367,10 @@ class ParkingTicket {
       parkingHours: parkingHours ?? this.parkingHours,
       bookedHours: bookedHours ?? this.bookedHours,
       extendedHours: extendedHours ?? this.extendedHours,
-      hourlyRate: hourlyRate,
-      extendHourlyRate: extendHourlyRate,
-      overtimeHourlyRate: overtimeHourlyRate,
-      valetFeeAmount: valetFeeAmount,
+      hourlyRate: hourlyRate ?? this.hourlyRate,
+      extendHourlyRate: extendHourlyRate ?? this.extendHourlyRate,
+      overtimeHourlyRate: overtimeHourlyRate ?? this.overtimeHourlyRate,
+      valetFeeAmount: valetFeeAmount ?? this.valetFeeAmount,
       walletBalance: walletBalance ?? this.walletBalance,
       parkingArea: parkingArea ?? this.parkingArea,
       shortSlot: shortSlot ?? this.shortSlot,
@@ -351,7 +381,10 @@ class ParkingTicket {
       journeySteps: journeySteps ?? this.journeySteps,
       isActive: isActive ?? this.isActive,
       isPickupRequested: isPickupRequested ?? this.isPickupRequested,
-      parkingStartedAt: parkingStartedAt ?? this.parkingStartedAt,
+      isOfficerCompleted: isOfficerCompleted ?? this.isOfficerCompleted,
+      parkingStartedAt: clearParkingStartedAt
+          ? null
+          : (parkingStartedAt ?? this.parkingStartedAt),
       frozenElapsedSeconds: clearFrozenElapsed
           ? null
           : (frozenElapsedSeconds ?? this.frozenElapsedSeconds),

@@ -252,6 +252,11 @@ class _PengambilanSelesaiScreenState extends State<PengambilanSelesaiScreen> {
             label: 'Siap di lobi / diterima',
             value: '${t.endHour} / ${t.endHour}',
           ),
+          const SizedBox(height: 11),
+          TicketDetailRow(
+            label: 'Petugas pengantar',
+            value: t.valetOfficerName,
+          ),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 14),
             child: Divider(height: 1, thickness: 1, color: AppColors.divider),

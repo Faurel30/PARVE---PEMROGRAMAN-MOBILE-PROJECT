@@ -66,8 +66,8 @@ class _KonfirmasiBayarScreenState extends State<KonfirmasiBayarScreen> {
       fullDate: AuthStore.formatRealTimeFullDate(now),
       locationName: widget.location.name,
       pickupLobby: widget.location.lobbySubtitle,
-      parkingArea: widget.location.parkingArea,
-      shortSlot: widget.location.shortSlot,
+      parkingArea: 'Menunggu Penempatan Slot',
+      shortSlot: 'Menunggu Slot',
       vehicleName: widget.vehicle.name,
       plateNumber: widget.vehicle.plateNumber,
       vehicleSpecs: widget.vehicle.specs,
@@ -79,11 +79,13 @@ class _KonfirmasiBayarScreenState extends State<KonfirmasiBayarScreen> {
       parkingHours: widget.bookedHours,
       bookedHours: widget.bookedHours,
       extendedHours: 0,
-      currentDuration: '0 menit 1 detik',
-      parkingStartedAt: DateTime.now(),
+      currentDuration: 'Menunggu petugas memarkirkan',
+      clearParkingStartedAt: true,
       clearFrozenElapsed: true,
       walletBalance: AuthStore.walletBalance,
-      statusText: 'Terparkir aman',
+      valetOfficerName:
+          widget.location.assignedOfficer?.name ?? 'Andi Saputra',
+      statusText: 'Menunggu Parkir',
       valetPaymentMethod: _selectedMethod.title,
       isActive: true,
       isPickupRequested: false,
@@ -95,9 +97,8 @@ class _KonfirmasiBayarScreenState extends State<KonfirmasiBayarScreen> {
           time: widget.arrivalHour,
         ),
         VehicleJourneyStep(
-          title:
-              'Terparkir aman • Countdown ${widget.bookedHours} jam dimulai',
-          subtitle: widget.location.parkingArea,
+          title: 'Masuk antrean Mau Diparkir • Menunggu petugas',
+          subtitle: 'Timer parkir mulai berjalan saat mobil diparkirkan petugas',
           time: parkedMin,
         ),
       ],
@@ -106,7 +107,7 @@ class _KonfirmasiBayarScreenState extends State<KonfirmasiBayarScreen> {
     AuthStore.upsertActiveTicket(newTicket);
     AuthStore.syncActiveTicketToSupabase(newTicket);
 
-    // Setelah bayar, arahkan ke halaman Ambil Mobil (dengan Countdown + Tiket Aktif + Extend)
+    // Setelah bayar, arahkan ke halaman Tiket Aktif (menunggu petugas memarkirkan)
     // dan letakkan AktivitasScreen di bawahnya agar tombol kembali tetap rapi
     Navigator.pushAndRemoveUntil(
       context,
@@ -126,13 +127,28 @@ class _KonfirmasiBayarScreenState extends State<KonfirmasiBayarScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Pembayaran ${ParkingTicket.formatRupiah(_totalUpfrontFee)} (Valet + ${widget.bookedHours} jam parkir) berhasil! Countdown dimulai.',
+          'Pembayaran ${ParkingTicket.formatRupiah(_totalUpfrontFee)} berhasil! Tiket masuk antrean Mau Diparkir — timer mulai saat petugas memarkirkan mobil.',
         ),
       ),
     );
   }
 
   Future<void> _handlePayValet() async {
+    if (!widget.location.canBookValet) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              !widget.location.isOfficerOnDuty || !widget.location.isMallOpen
+                  ? 'Tidak ada petugas valet bertugas di ${widget.location.name}. Valet buka mulai pukul 08.00 WIB.'
+                  : 'Slot valet di ${widget.location.name} sedang penuh.',
+            ),
+          ),
+        );
+      return;
+    }
+
     final existingActive = AuthStore.findActiveTicketForPlate(
       widget.vehicle.plateNumber,
     );
@@ -152,7 +168,7 @@ class _KonfirmasiBayarScreenState extends State<KonfirmasiBayarScreen> {
     if (_selectedMethod.category == PaymentCategory.parveWallet) {
       final ok = AuthStore.deductWallet(
         amount: _totalUpfrontFee,
-        title: 'Valet + Parkir ${widget.bookedHours} jam',
+        title: 'Layanan valet (${widget.bookedHours} jam parkir)',
         subtitle: '${widget.location.name} • ${widget.arrivalHour}',
       );
       if (!ok) {
@@ -191,7 +207,15 @@ class _KonfirmasiBayarScreenState extends State<KonfirmasiBayarScreen> {
       amount: _totalUpfrontFee,
       description:
           'Valet Rp35.000 + Parkir ${widget.bookedHours} jam (${ParkingTicket.formatRupiah(_prepaidParkingFee)})',
-      onConfirmed: _finalizeBooking,
+      onConfirmed: () {
+        AuthStore.recordExternalPaymentTransaction(
+          amount: _totalUpfrontFee,
+          title: 'Layanan valet (${widget.bookedHours} jam parkir)',
+          subtitle: '${widget.location.name} • ${widget.arrivalHour}',
+          paymentMethod: _selectedMethod.shortName,
+        );
+        _finalizeBooking();
+      },
     );
   }
 

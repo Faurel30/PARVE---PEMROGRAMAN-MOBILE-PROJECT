@@ -117,9 +117,9 @@ class _KendaraanSayaScreenState extends State<KendaraanSayaScreen> {
         final XFile? pickedFile = await picker.pickImage(
           source:
               choice == 'camera' ? ImageSource.camera : ImageSource.gallery,
-          maxWidth: 1280,
-          maxHeight: 1280,
-          imageQuality: 85,
+          maxWidth: 800,
+          maxHeight: 800,
+          imageQuality: 72,
         );
         if (pickedFile != null) {
           return await pickedFile.readAsBytes();

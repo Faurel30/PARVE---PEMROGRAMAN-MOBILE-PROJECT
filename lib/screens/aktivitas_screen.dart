@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -12,6 +13,7 @@ import 'beranda_screen.dart';
 import 'dompet_screen.dart';
 import 'extend_waktu_screen.dart';
 import 'kendaraan_saya_screen.dart';
+import 'konfirmasi_terima_mobil_screen.dart';
 import 'pantau_kendaraan_screen.dart';
 import 'pesan_valet_screen.dart';
 import 'profil_screen.dart';
@@ -27,6 +29,7 @@ class AktivitasScreen extends StatefulWidget {
 
 class _AktivitasScreenState extends State<AktivitasScreen> {
   late int _selectedTabIndex = widget.initialTabIndex;
+  Timer? _syncTimer;
 
   List<ParkingTicket> get _activeTickets => AuthStore.activeTickets;
 
@@ -39,10 +42,17 @@ class _AktivitasScreenState extends State<AktivitasScreen> {
     super.initState();
     AuthStore.sessionNotifier.addListener(_onSessionChanged);
     AuthStore.ensureSessionLoaded();
+    AuthStore.refreshActiveTicketsFromSupabase();
+    _syncTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (mounted && _activeTickets.isNotEmpty) {
+        AuthStore.refreshActiveTicketsFromSupabase();
+      }
+    });
   }
 
   @override
   void dispose() {
+    _syncTimer?.cancel();
     AuthStore.sessionNotifier.removeListener(_onSessionChanged);
     super.dispose();
   }
@@ -97,6 +107,24 @@ class _AktivitasScreenState extends State<AktivitasScreen> {
     if (updated != null && mounted) {
       _updateActiveTicket(updated);
     }
+  }
+
+  Future<void> _openKonfirmasiTerima(ParkingTicket ticket) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => KonfirmasiTerimaMobilScreen(
+          ticket: ticket,
+          remainingBalanceAfterPay: AuthStore.walletBalance,
+          onTicketUpdated: (newTicket) {
+            if (mounted) {
+              setState(() {});
+            }
+          },
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
   }
 
   Future<void> _openPantauKendaraan(ParkingTicket ticket) async {
@@ -216,21 +244,28 @@ class _AktivitasScreenState extends State<AktivitasScreen> {
                             ),
                             const SizedBox(height: 12),
                             if (!_activeTickets[i].isPickupRequested) ...[
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: _buildExtendButton(
-                                      _activeTickets[i],
+                              if (_activeTickets[i].isWaitingForParking) ...[
+                                _buildAmbilButton(_activeTickets[i]),
+                              ] else ...[
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: _buildExtendButton(
+                                        _activeTickets[i],
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: _buildAmbilButton(
-                                      _activeTickets[i],
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: _buildAmbilButton(
+                                        _activeTickets[i],
+                                      ),
                                     ),
-                                  ),
-                                ],
-                              ),
+                                  ],
+                                ),
+                              ],
+                              const SizedBox(height: 10),
+                            ] else ...[
+                              _buildKonfirmasiTerimaButton(_activeTickets[i]),
                               const SizedBox(height: 10),
                             ],
                             _buildPantauButton(_activeTickets[i]),
@@ -513,28 +548,69 @@ class _AktivitasScreenState extends State<AktivitasScreen> {
   }
 
   Widget _buildAmbilButton(ParkingTicket ticket) {
+    final isWaiting = ticket.isWaitingForParking;
     return Material(
       color: AppColors.heroDark,
       borderRadius: BorderRadius.circular(11),
       child: InkWell(
         onTap: () => _openAmbilMobil(ticket),
         borderRadius: BorderRadius.circular(11),
-        child: const SizedBox(
+        child: SizedBox(
           height: 46,
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(
-                Icons.directions_car_outlined,
+                isWaiting
+                    ? Icons.confirmation_number_outlined
+                    : Icons.directions_car_outlined,
                 size: 17,
                 color: AppColors.goldText,
               ),
-              SizedBox(width: 6),
+              const SizedBox(width: 6),
               Text(
-                'Ambil mobil',
-                style: TextStyle(
+                isWaiting ? 'Lihat tiket aktif' : 'Ambil mobil',
+                style: const TextStyle(
                   color: Colors.white,
                   fontSize: 13.0,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildKonfirmasiTerimaButton(ParkingTicket ticket) {
+    final ready = ticket.isOfficerCompleted;
+    return Material(
+      color: AppColors.heroDark,
+      borderRadius: BorderRadius.circular(11),
+      child: InkWell(
+        onTap: () => _openKonfirmasiTerima(ticket),
+        borderRadius: BorderRadius.circular(11),
+        child: SizedBox(
+          height: 46,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                ready
+                    ? Icons.check_circle_outline_rounded
+                    : Icons.hourglass_top_rounded,
+                size: 17,
+                color: AppColors.goldText,
+              ),
+              const SizedBox(width: 7),
+              Text(
+                ready
+                    ? 'Konfirmasi mobil sudah diterima'
+                    : 'Status penjemputan di lobi',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13.2,
                   fontWeight: FontWeight.w700,
                 ),
               ),

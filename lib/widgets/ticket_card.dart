@@ -164,15 +164,26 @@ class _TicketCardState extends State<TicketCard> {
                   value: ticket.parkingArea,
                 ),
                 const SizedBox(height: 12),
+                TicketDetailRow(
+                  label: 'Petugas valet',
+                  value: ticket.valetOfficerName,
+                ),
+                const SizedBox(height: 12),
                 if (ticket.isActive) ...[
                   TicketDetailRow(
-                    label: ticket.isOvertime
-                        ? 'Status waktu (Melewati batas)'
-                        : 'Sisa waktu parkir',
-                    value: ticket.isOvertime
-                        ? '+${ticket.overtimeStopwatchText} (${ticket.overtimeHours} jam)'
-                        : '${ticket.countdownText} (${ticket.bookedHours} jam)',
-                    isHighlight: ticket.isExpiringSoon || ticket.isOvertime,
+                    label: ticket.isWaitingForParking
+                        ? 'Status timer parkir'
+                        : (ticket.isOvertime
+                              ? 'Status waktu (Melewati batas)'
+                              : 'Sisa waktu parkir'),
+                    value: ticket.isWaitingForParking
+                        ? 'Menunggu diparkirkan (${ticket.bookedHours} jam)'
+                        : (ticket.isOvertime
+                              ? '+${ticket.overtimeStopwatchText} (${ticket.overtimeHours} jam)'
+                              : '${ticket.countdownText} (${ticket.bookedHours} jam)'),
+                    isHighlight: ticket.isWaitingForParking ||
+                        ticket.isExpiringSoon ||
+                        ticket.isOvertime,
                   ),
                   const SizedBox(height: 12),
                   TicketDetailRow(

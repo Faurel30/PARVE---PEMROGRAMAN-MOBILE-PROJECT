@@ -68,8 +68,8 @@ class _DaftarMallScreenState extends State<DaftarMallScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            !mall.isMallOpen
-                ? '${mall.name} sedang tutup. Jam operasional: ${mall.operatingHours}.'
+            !mall.isMallOpen || !mall.isOfficerOnDuty
+                ? 'Tidak ada petugas valet bertugas di ${mall.name}. Petugas bertugas pukul ${mall.operatingHours} (real-time).'
                 : '15 slot parkir valet di ${mall.name} sedang penuh (0/15 tersedia).',
           ),
           behavior: SnackBarBehavior.floating,

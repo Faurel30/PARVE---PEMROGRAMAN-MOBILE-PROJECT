@@ -28,26 +28,44 @@ class PantauKendaraanScreen extends StatefulWidget {
 class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
   late ParkingTicket _ticket = widget.ticket;
   Timer? _liveTimer;
+  Timer? _syncTimer;
+
+  void _onSessionChanged() {
+    if (!mounted) return;
+    final latest = AuthStore.findActiveTicketByCode(_ticket.ticketCode);
+    if (latest != null) {
+      setState(() => _ticket = latest);
+      widget.onTicketUpdated?.call(latest);
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _ensureLiveTimerStarted();
+    AuthStore.sessionNotifier.addListener(_onSessionChanged);
+    AuthStore.refreshActiveTicketsFromSupabase();
     _liveTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && _ticket.frozenElapsedSeconds == null) {
+      if (mounted &&
+          !_ticket.isWaitingForParking &&
+          _ticket.frozenElapsedSeconds == null) {
         setState(() {});
+      }
+    });
+    _syncTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (mounted && _ticket.isActive) {
+        AuthStore.refreshActiveTicketsFromSupabase();
       }
     });
   }
 
   void _ensureLiveTimerStarted() {
+    if (_ticket.isWaitingForParking) return;
     if (_ticket.parkingStartedAt == null &&
         _ticket.frozenElapsedSeconds == null) {
       _updateTicket(
         _ticket.copyWith(
-          parkingStartedAt: DateTime.now().subtract(
-            Duration(hours: _ticket.parkingHours),
-          ),
+          parkingStartedAt: DateTime.now(),
         ),
       );
     }
@@ -55,7 +73,9 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
 
   @override
   void dispose() {
+    AuthStore.sessionNotifier.removeListener(_onSessionChanged);
     _liveTimer?.cancel();
+    _syncTimer?.cancel();
     super.dispose();
   }
 
@@ -466,9 +486,10 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
 
   Widget _buildLiveTimerAccumulationBanner(int accHours) {
     final isLocked = _ticket.frozenElapsedSeconds != null;
+    final isWaiting = _ticket.isWaitingForParking;
     final isOvertime = _ticket.isOvertime;
     final isWarning = _ticket.isExpiringSoon;
-    final dotColor = isLocked
+    final dotColor = isLocked || isWaiting
         ? AppColors.goldText
         : (isOvertime
               ? const Color(0xFFFF7B7B)
@@ -502,13 +523,15 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
                   Text(
                     isLocked
                         ? 'TIMER SELESAI DIHITUNG'
-                        : (isOvertime
-                              ? 'WAKTU HABIS • AKUMULASI'
-                              : (isWarning
-                                    ? 'SISA KURANG DARI 30 MENIT'
-                                    : 'COUNTDOWN PARKIR AKTIF')),
+                        : (isWaiting
+                              ? 'MENUNGGU PETUGAS MEMARKIRKAN'
+                              : (isOvertime
+                                    ? 'WAKTU HABIS • AKUMULASI'
+                                    : (isWarning
+                                          ? 'SISA KURANG DARI 30 MENIT'
+                                          : 'COUNTDOWN PARKIR AKTIF'))),
                     style: TextStyle(
-                      color: isOvertime || isWarning
+                      color: isWaiting || isOvertime || isWarning
                           ? dotColor
                           : const Color(0xFFB5B8B2),
                       fontSize: 10.5,
@@ -550,9 +573,11 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    isOvertime
-                        ? 'Overtime +${_ticket.overtimeHours} jam × ${_ticket.formattedOvertimeHourlyRate}'
-                        : 'Berakhir pukul ${_ticket.expiresAtText}',
+                    isWaiting
+                        ? 'Timer mulai saat petugas memarkirkan'
+                        : (isOvertime
+                              ? 'Overtime +${_ticket.overtimeHours} jam × ${_ticket.formattedOvertimeHourlyRate}'
+                              : 'Berakhir pukul ${_ticket.expiresAtText}'),
                     style: const TextStyle(
                       color: Color(0xFFA0A39E),
                       fontSize: 11.4,
@@ -564,7 +589,9 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    isOvertime ? 'Biaya akumulasi' : 'Status',
+                    isWaiting
+                        ? 'Antrean'
+                        : (isOvertime ? 'Biaya akumulasi' : 'Status'),
                     style: const TextStyle(
                       color: Color(0xFFA0A39E),
                       fontSize: 11.0,
@@ -572,12 +599,14 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    isOvertime ? _ticket.formattedOvertimeFee : 'Lunas',
+                    isWaiting
+                        ? 'Mau Diparkir'
+                        : (isOvertime ? _ticket.formattedOvertimeFee : 'Lunas'),
                     style: TextStyle(
                       color: isOvertime
                           ? const Color(0xFFFF7B7B)
                           : AppColors.goldText,
-                      fontSize: 18,
+                      fontSize: isWaiting ? 13.5 : 18,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -595,7 +624,45 @@ class _PantauKendaraanScreenState extends State<PantauKendaraanScreen> {
               valueColor: AlwaysStoppedAnimation<Color>(dotColor),
             ),
           ),
-          if (!isLocked) ...[
+          if (!isLocked && isWaiting) ...[
+            const SizedBox(height: 11),
+            GestureDetector(
+              onTap: () async {
+                await AuthStore.refreshActiveTicketsFromSupabase();
+                if (mounted) setState(() {});
+              },
+              child: Container(
+                height: 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: AppColors.goldButton.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(
+                    color: AppColors.goldText.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.sync_rounded,
+                      size: 15,
+                      color: AppColors.goldText,
+                    ),
+                    SizedBox(width: 6),
+                    Text(
+                      'Segarkan status dari petugas',
+                      style: TextStyle(
+                        color: AppColors.goldText,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ] else if (!isLocked) ...[
             const SizedBox(height: 11),
             Row(
               children: [

@@ -1,6 +1,94 @@
 import 'package:flutter/material.dart';
 import 'auth_store.dart';
 
+/// Data petugas valet resmi PARVE (1 petugas bertugas tetap untuk 1 mall)
+class ValetOfficerInfo {
+  final String officerId;
+  final String name;
+  final String initials;
+  final String mallName;
+  final String phone;
+  final String shift;
+  final int shiftStartHour;
+  final int shiftEndHour;
+  final bool isActive;
+
+  const ValetOfficerInfo({
+    required this.officerId,
+    required this.name,
+    required this.initials,
+    required this.mallName,
+    required this.phone,
+    this.shift = 'Shift 08.00–22.00 WIB',
+    this.shiftStartHour = 8,
+    this.shiftEndHour = 22,
+    this.isActive = true,
+  });
+
+  /// True jika petugas sedang bertugas mengikuti jam real-time (mulai 08.00 WIB)
+  bool get isOnDutyNow {
+    if (!isActive) return false;
+    final now = DateTime.now();
+    final nowMins = now.hour * 60 + now.minute;
+    return nowMins >= shiftStartHour * 60 && nowMins < shiftEndHour * 60;
+  }
+
+  /// 5 Petugas Valet Resmi PARVE — terbagi rata 1 petugas untuk 1 mall (jam masuk 08.00 WIB)
+  static const List<ValetOfficerInfo> officialRoster = [
+    ValetOfficerInfo(
+      officerId: 'PET-0810-00',
+      name: 'Andi Saputra',
+      initials: 'AS',
+      mallName: 'Summarecon Mall Bekasi',
+      phone: '0812-1122-3344',
+    ),
+    ValetOfficerInfo(
+      officerId: 'PET-0810-03',
+      name: 'Budi Santoso',
+      initials: 'BS',
+      mallName: 'Grand Indonesia',
+      phone: '0812-5566-7788',
+    ),
+    ValetOfficerInfo(
+      officerId: 'PET-0810-04',
+      name: 'Dimas Pratama',
+      initials: 'DP',
+      mallName: 'PIM 2',
+      phone: '0812-6677-8899',
+    ),
+    ValetOfficerInfo(
+      officerId: 'PET-0810-02',
+      name: 'Fajar Hidayat',
+      initials: 'FH',
+      mallName: 'Senayan City',
+      phone: '0812-9876-5432',
+    ),
+    ValetOfficerInfo(
+      officerId: 'PET-0810-01',
+      name: 'Rizky Saputra',
+      initials: 'RS',
+      mallName: 'Pacific Place Jakarta',
+      phone: '0812-3456-7890',
+    ),
+  ];
+
+  static ValetOfficerInfo? findByMall(String mallName) {
+    final target = mallName.trim().toLowerCase();
+    for (final o in officialRoster) {
+      if (o.mallName.toLowerCase() == target) return o;
+    }
+    return null;
+  }
+
+  static ValetOfficerInfo? findByName(String officerName) {
+    final target = officerName.trim().toLowerCase();
+    for (final o in officialRoster) {
+      if (o.name.toLowerCase() == target) return o;
+    }
+    return null;
+  }
+}
+
 class ValetLocation {
   static const int defaultTotalSlots = AuthStore.uniformMallSlots; // 15 slot
 
@@ -28,8 +116,8 @@ class ValetLocation {
     required this.shortSlot,
     this.address = 'Jakarta',
     this.distanceKm = '1,2 km',
-    this.operatingHours = '10.00 – 22.00 WIB',
-    this.openHour = 10,
+    this.operatingHours = '08.00 – 22.00 WIB',
+    this.openHour = 8,
     this.closeHour = 22,
     this.totalSlots = defaultTotalSlots,
     this.facilities = const [
@@ -50,8 +138,17 @@ class ValetLocation {
     return presets.first.imageAsset;
   }
 
-  /// Mengecek apakah mall sedang buka berdasarkan waktu dunia real-time (DateTime.now())
-  /// Jam operasional resmi Google untuk ke-5 mall: 10.00 – 22.00 WIB
+  /// Petugas valet yang ditugaskan tetap untuk mall ini (1 petugas per 1 mall)
+  ValetOfficerInfo? get assignedOfficer => AuthStore.officerForMall(name);
+
+  /// Mengecek apakah ada petugas valet yang sedang bertugas di mall ini (mulai 08.00 WIB real-time)
+  bool get isOfficerOnDuty {
+    final officer = assignedOfficer;
+    if (officer == null) return false;
+    return officer.isOnDutyNow;
+  }
+
+  /// Mengecek apakah layanan valet mall buka berdasarkan waktu dunia real-time (mulai 08.00 WIB)
   bool get isMallOpen {
     final now = DateTime.now();
     final nowMinutes = now.hour * 60 + now.minute;
@@ -71,32 +168,38 @@ class ValetLocation {
   /// Apakah slot parkir masih tersedia (> 0 dari 15 slot)
   bool get isParkingAvailable => availableSlots > 0;
 
-  /// Apakah mall ini bisa dipesan saat ini (mall buka & slot parkir > 0)
-  bool get canBookValet => isMallOpen && isParkingAvailable;
+  /// Apakah mall ini bisa dipesan saat ini (jam tugas buka >= 08.00 WIB, ada petugas bertugas, & slot > 0)
+  bool get canBookValet => isMallOpen && isOfficerOnDuty && isParkingAvailable;
 
-  /// Label status operasional mall secara real-time mengikuti jam dunia
+  /// Label status operasional mall secara real-time mengikuti jam dunia & kehadiran petugas
   String get mallStatusLabel {
     final now = DateTime.now();
     final closeStr = '${closeHour.toString().padLeft(2, '0')}.00';
     final openStr = '${openHour.toString().padLeft(2, '0')}.00';
 
-    if (isMallOpen) {
-      final totalCloseMinutes = closeHour * 60;
-      final currentMinutes = now.hour * 60 + now.minute;
-      final remaining = totalCloseMinutes - currentMinutes;
-      final remH = remaining ~/ 60;
-      final remM = remaining % 60;
-      if (remH > 0) {
-        return 'Buka • Tutup ${remH}j ${remM}m lagi ($closeStr)';
-      }
-      return 'Buka • Tutup $remM mnt lagi ($closeStr)';
+    if (!isMallOpen) {
+      return 'Petugas belum bertugas • Mulai $openStr WIB';
     }
-    return 'Tutup • Buka pukul $openStr WIB';
+    if (!isOfficerOnDuty) {
+      return 'Tidak ada petugas bertugas saat ini';
+    }
+    final totalCloseMinutes = closeHour * 60;
+    final currentMinutes = now.hour * 60 + now.minute;
+    final remaining = totalCloseMinutes - currentMinutes;
+    final remH = remaining ~/ 60;
+    final remM = remaining % 60;
+    final officer = assignedOfficer;
+    final officerTag = officer != null ? ' • Petugas ${officer.name}' : '';
+    if (remH > 0) {
+      return 'Buka$officerTag • Tutup ${remH}j ${remM}m lagi ($closeStr)';
+    }
+    return 'Buka$officerTag • Tutup $remM mnt lagi ($closeStr)';
   }
 
   /// Label ringkas status parkir untuk badge UI
   String get parkingStatusLabel {
-    if (!isMallOpen) return 'Mall Tutup';
+    if (!isMallOpen) return 'Buka 08.00 WIB';
+    if (!isOfficerOnDuty) return 'Tanpa Petugas';
     if (!isParkingAvailable) return 'Parkir Penuh';
     return 'Tersedia';
   }
@@ -104,7 +207,10 @@ class ValetLocation {
   /// Teks detail ketersediaan slot parkir dari 15 slot
   String get slotAvailabilityText {
     if (!isMallOpen) {
-      return 'Layanan valet tutup • Buka kembali pukul ${openHour.toString().padLeft(2, '0')}.00 WIB';
+      return 'Tidak ada petugas bertugas • Valet buka pukul ${openHour.toString().padLeft(2, '0')}.00 WIB';
+    }
+    if (!isOfficerOnDuty) {
+      return 'Tidak ada petugas valet aktif di lokasi ini saat ini';
     }
     if (!isParkingAvailable) {
       return '0 dari $totalSlots slot tersedia (Penuh • $occupiedSlots terisi)';
@@ -112,7 +218,7 @@ class ValetLocation {
     return '$availableSlots dari $totalSlots slot valet tersedia ($occupiedSlots terisi)';
   }
 
-  /// 5 Lokasi Mall resmi PARVE dengan jam operasional dunia nyata (Google: 10.00 – 22.00 WIB)
+  /// 5 Lokasi Mall resmi PARVE dengan jam masuk petugas 08.00 – 22.00 WIB (real-time)
   /// dan kapasitas seragam 15 slot parkir valet per mall.
   static const List<ValetLocation> presets = [
     // 1. Summarecon Mall Bekasi
@@ -126,8 +232,8 @@ class ValetLocation {
       shortSlot: 'B1 A-01',
       address: 'Jl. Boulevard Ahmad Yani Blok M, Marga Mulya, Bekasi Utara',
       distanceKm: '18,4 km',
-      operatingHours: '10.00 – 22.00 WIB',
-      openHour: 10,
+      operatingHours: '08.00 – 22.00 WIB',
+      openHour: 8,
       closeHour: 22,
       totalSlots: defaultTotalSlots,
       facilities: [
@@ -147,8 +253,8 @@ class ValetLocation {
       shortSlot: 'P2 B-04',
       address: 'Jl. M.H. Thamrin No. 1, Menteng, Jakarta Pusat',
       distanceKm: '3,4 km',
-      operatingHours: '10.00 – 22.00 WIB',
-      openHour: 10,
+      operatingHours: '08.00 – 22.00 WIB',
+      openHour: 8,
       closeHour: 22,
       totalSlots: defaultTotalSlots,
       facilities: [
@@ -168,8 +274,8 @@ class ValetLocation {
       shortSlot: 'P1 V-11',
       address: 'Jl. Metro Pondok Indah Kav. IV, Kebayoran Lama, Jakarta Selatan',
       distanceKm: '6,8 km',
-      operatingHours: '10.00 – 22.00 WIB',
-      openHour: 10,
+      operatingHours: '08.00 – 22.00 WIB',
+      openHour: 8,
       closeHour: 22,
       totalSlots: defaultTotalSlots,
       facilities: [
@@ -189,8 +295,8 @@ class ValetLocation {
       shortSlot: 'B1 A-12',
       address: 'Jl. Asia Afrika No. 19, Gelora, Tanah Abang, Jakarta Pusat',
       distanceKm: '1,2 km',
-      operatingHours: '10.00 – 22.00 WIB',
-      openHour: 10,
+      operatingHours: '08.00 – 22.00 WIB',
+      openHour: 8,
       closeHour: 22,
       totalSlots: defaultTotalSlots,
       facilities: [
@@ -210,8 +316,8 @@ class ValetLocation {
       shortSlot: 'B1 C-08',
       address: 'Jl. Jend. Sudirman Kav. 52–53, SCBD, Jakarta Selatan',
       distanceKm: '2,1 km',
-      operatingHours: '10.00 – 22.00 WIB',
-      openHour: 10,
+      operatingHours: '08.00 – 22.00 WIB',
+      openHour: 8,
       closeHour: 22,
       totalSlots: defaultTotalSlots,
       facilities: [
@@ -280,7 +386,7 @@ class PaymentMethodOption {
       midtransPaymentType: 'qris',
     ),
 
-    // 2. E-Wallet (GoPay, ShopeePay, OVO)
+    // 2. E-Wallet (GoPay, ShopeePay)
     PaymentMethodOption(
       id: 'gopay',
       title: 'GoPay',
@@ -298,15 +404,6 @@ class PaymentMethodOption {
       category: PaymentCategory.ewallet,
       icon: Icons.account_balance_wallet_outlined,
       midtransPaymentType: 'shopeepay',
-    ),
-    PaymentMethodOption(
-      id: 'ovo',
-      title: 'OVO',
-      shortName: 'OVO',
-      subtitle: 'E-Wallet • Pembayaran instan via OVO',
-      category: PaymentCategory.ewallet,
-      icon: Icons.account_balance_wallet_outlined,
-      midtransPaymentType: 'ovo',
     ),
 
     // 3. Bank (BCA, BRI, Mandiri)

@@ -165,14 +165,14 @@ class _ProfilScreenState extends State<ProfilScreen> {
         final XFile? pickedFile = await picker.pickImage(
           source:
               choice == 'camera' ? ImageSource.camera : ImageSource.gallery,
-          maxWidth: 1024,
-          maxHeight: 1024,
-          imageQuality: 85,
+          maxWidth: 720,
+          maxHeight: 720,
+          imageQuality: 72,
         );
         if (pickedFile != null) {
           final bytes = await pickedFile.readAsBytes();
           if (mounted) {
-            setState(() => AuthStore.profilePhotoBytes = bytes);
+            setState(() => AuthStore.updateProfilePhoto(bytes));
           }
         }
       } catch (e) {
@@ -185,7 +185,7 @@ class _ProfilScreenState extends State<ProfilScreen> {
         }
       }
     } else if (choice == 'remove' && mounted) {
-      setState(() => AuthStore.profilePhotoBytes = null);
+      setState(() => AuthStore.updateProfilePhoto(null));
     }
   }
 

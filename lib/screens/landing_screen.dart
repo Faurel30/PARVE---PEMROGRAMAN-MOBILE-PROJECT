@@ -201,10 +201,9 @@ class _LandingScreenState extends State<LandingScreen> {
           const Text(
             'PARVE',
             style: TextStyle(
-              fontFamily: 'serif',
               color: Color(0xFFF3EEE4),
               fontSize: 21,
-              fontWeight: FontWeight.w500,
+              fontWeight: FontWeight.w600,
               letterSpacing: 1.4,
             ),
           ),
@@ -287,14 +286,14 @@ class _LandingScreenState extends State<LandingScreen> {
       child: Column(
         children: [
           Text(
-            'Parkir tenang.\nPergi tanpa repot.',
+            'Parkir Aman.\nBooking dengan cepat Tanpa repot.',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: Colors.white,
-              fontSize: 30,
+              fontSize: 25.5,
               fontWeight: FontWeight.w700,
-              height: 1.2,
-              letterSpacing: -0.4,
+              height: 1.24,
+              letterSpacing: -0.3,
             ),
           ),
           SizedBox(height: 12),

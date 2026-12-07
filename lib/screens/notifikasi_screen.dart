@@ -226,30 +226,40 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
                           _NotificationCard(
                             iconBg: AppColors.navPillBg,
                             iconColor: AppColors.navActive,
-                            icon: Icons.timer_outlined,
-                            title: t.isActive
-                                ? 'Sesi parkir aktif • ${t.plateNumber}'
-                                : 'Sesi parkir telah selesai',
-                            description: t.isActive
-                                ? 'Kuota parkir prabayar ${t.bookedHours} jam untuk ${t.vehicleName} ${t.plateNumber} aktif '
-                                    'hingga ${t.expiresAtText}. Biaya extend ${t.formattedExtendHourlyRate}/jam, sedangkan biaya akumulasi '
-                                    '(${t.formattedOvertimeHourlyRate}/jam) berlaku jika melewati batas waktu tanpa extend.'
-                                : 'Sesi parkir untuk ${t.vehicleName} ${t.plateNumber} di ${t.locationName} '
-                                    'telah selesai dengan total durasi ${t.liveStopwatchText} (${t.accumulatedHours} jam).',
+                            icon: t.isWaitingForParking
+                                ? Icons.hourglass_top_rounded
+                                : Icons.timer_outlined,
+                            title: t.isWaitingForParking
+                                ? 'Menunggu diparkirkan petugas • ${t.plateNumber}'
+                                : (t.isActive
+                                      ? 'Sesi parkir aktif • ${t.plateNumber}'
+                                      : 'Sesi parkir telah selesai'),
+                            description: t.isWaitingForParking
+                                ? 'Pembayaran valet & kuota ${t.bookedHours} jam untuk ${t.vehicleName} ${t.plateNumber} sudah lunas dan masuk antrean Mau Diparkir. Timer parkir baru mulai berjalan setelah petugas memarkirkan mobil Anda.'
+                                : (t.isActive
+                                      ? 'Kuota parkir prabayar ${t.bookedHours} jam untuk ${t.vehicleName} ${t.plateNumber} aktif '
+                                          'hingga ${t.expiresAtText}. Biaya extend ${t.formattedExtendHourlyRate}/jam, sedangkan biaya akumulasi '
+                                          '(${t.formattedOvertimeHourlyRate}/jam) berlaku jika melewati batas waktu tanpa extend.'
+                                      : 'Sesi parkir untuk ${t.vehicleName} ${t.plateNumber} di ${t.locationName} '
+                                          'telah selesai dengan total durasi ${t.liveStopwatchText} (${t.accumulatedHours} jam).'),
                             showLocationBanner: true,
                             ticket: t,
-                            metaLabel: t.isActive
-                                ? (t.isOvertime
-                                      ? 'Akumulasi tambahan'
-                                      : 'Sisa kuota (${t.bookedHours} jam prabayar)')
-                                : 'Total biaya (${t.accumulatedHours} jam)',
-                            metaValue: t.isActive
-                                ? (t.isOvertime
-                                      ? '+${t.overtimeStopwatchText} • ${t.formattedOvertimeFee}'
-                                      : '${t.countdownText} • Lunas')
-                                : '${t.liveStopwatchText} • ${t.formattedGrandTotal}',
+                            metaLabel: t.isWaitingForParking
+                                ? 'Status antrean (${t.bookedHours} jam prabayar)'
+                                : (t.isActive
+                                      ? (t.isOvertime
+                                            ? 'Akumulasi tambahan'
+                                            : 'Sisa kuota (${t.bookedHours} jam prabayar)')
+                                      : 'Total biaya (${t.accumulatedHours} jam)'),
+                            metaValue: t.isWaitingForParking
+                                ? 'Menunggu parkir • Timer belum berjalan'
+                                : (t.isActive
+                                      ? (t.isOvertime
+                                            ? '+${t.overtimeStopwatchText} • ${t.formattedOvertimeFee}'
+                                            : '${t.countdownText} • Lunas')
+                                      : '${t.liveStopwatchText} • ${t.formattedGrandTotal}'),
                             buttonLabel: t.isActive
-                                ? 'Buka tiket & ambil mobil'
+                                ? 'Buka tiket aktif'
                                 : 'Lihat detail perjalanan',
                             onButtonTap: () =>
                                 t.isActive ? _openAmbil(t) : _openPantau(t),

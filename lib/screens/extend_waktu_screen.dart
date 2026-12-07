@@ -87,7 +87,12 @@ class _ExtendWaktuScreenState extends State<ExtendWaktuScreen> {
     );
 
     AuthStore.upsertActiveTicket(updated);
-    AuthStore.syncActiveTicketToSupabase(updated);
+    AuthStore.syncTicketExtensionToSupabase(
+      ticket: updated,
+      addedHours: _additionalHours,
+      feeAmount: _extendFee,
+      paymentMethod: _selectedMethod.title,
+    );
     widget.onTicketUpdated?.call(updated);
 
     ScaffoldMessenger.of(context)
@@ -150,7 +155,15 @@ class _ExtendWaktuScreenState extends State<ExtendWaktuScreen> {
       method: _selectedMethod,
       amount: _extendFee,
       description: 'Perpanjangan waktu parkir (+$_additionalHours jam)',
-      onConfirmed: _finalizeExtend,
+      onConfirmed: () {
+        AuthStore.recordExternalPaymentTransaction(
+          amount: _extendFee,
+          title: 'Layanan valet (Extend +$_additionalHours jam)',
+          subtitle: '${_ticket.locationName} • $timeStr',
+          paymentMethod: _selectedMethod.shortName,
+        );
+        _finalizeExtend();
+      },
     );
   }
 

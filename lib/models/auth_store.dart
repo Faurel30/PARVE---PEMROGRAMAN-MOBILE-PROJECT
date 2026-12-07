@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:supabase/supabase.dart';
 import '../core/app_colors.dart';
 import '../core/supabase_config.dart';
 import '../widgets/vehicle_illustration.dart';
+import 'booking_models.dart';
 import 'ticket_model.dart';
 import 'wallet_model.dart';
 
@@ -136,6 +138,33 @@ class AuthStore {
 
   static final List<SavedVehicle> savedVehicles = [];
   static final List<ParkingTicket> activeTickets = [];
+  static final Map<String, ValetOfficerInfo> _officersByMall = {
+    for (final o in ValetOfficerInfo.officialRoster)
+      o.mallName.toLowerCase(): o,
+  };
+
+  /// Mengambil petugas valet yang bertugas tetap untuk mall tertentu (1 petugas per 1 mall)
+  static ValetOfficerInfo? officerForMall(String mallName) {
+    final key = mallName.trim().toLowerCase();
+    return _officersByMall[key] ?? ValetOfficerInfo.findByMall(mallName);
+  }
+
+  /// Mencari profil petugas berdasarkan nama (untuk menampilkan ID Petugas & pos mall di UI user)
+  static ValetOfficerInfo? officerByName(
+    String officerName, {
+    String? fallbackMallName,
+  }) {
+    final target = officerName.trim().toLowerCase();
+    for (final o in _officersByMall.values) {
+      if (o.name.toLowerCase() == target) return o;
+    }
+    final fromRoster = ValetOfficerInfo.findByName(officerName);
+    if (fromRoster != null) return fromRoster;
+    if (fallbackMallName != null) {
+      return officerForMall(fallbackMallName);
+    }
+    return null;
+  }
   static ParkingTicket _emptyPlaceholderTicket =
       ParkingTicket.createEmptyInitial();
   static final List<ParkingTicket> ticketHistory = [];
@@ -143,6 +172,31 @@ class AuthStore {
 
   static String normalizePlate(String plate) =>
       plate.replaceAll(RegExp(r'\s+'), '').toUpperCase();
+
+  /// Decode string base64 foto dari Supabase menjadi Uint8List secara aman
+  static Uint8List? _decodePhotoBase64(dynamic raw) {
+    if (raw == null) return null;
+    final str = raw.toString().trim();
+    if (str.isEmpty) return null;
+    try {
+      final clean = str.contains(',') ? str.split(',').last : str;
+      return base64Decode(clean);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Mencari foto kendaraan tersimpan berdasarkan plat nomor (agar tiket aktif & riwayat selalu menampilkan foto mobil)
+  static Uint8List? photoForPlate(String plateNumber) {
+    final target = normalizePlate(plateNumber);
+    if (target.isEmpty) return null;
+    for (final v in savedVehicles) {
+      if (normalizePlate(v.plateNumber) == target && v.photoBytes != null) {
+        return v.photoBytes;
+      }
+    }
+    return null;
+  }
 
   /// Mencari tiket aktif milik kendaraan dengan plat nomor tertentu (case & spasi insensitive)
   static ParkingTicket? findActiveTicketForPlate(String plateNumber) {
@@ -159,6 +213,14 @@ class AuthStore {
   /// True jika kendaraan dengan plat tersebut masih memiliki tiket parkir aktif
   static bool hasActiveTicketForPlate(String plateNumber) =>
       findActiveTicketForPlate(plateNumber) != null;
+
+  /// Mencari tiket aktif berdasarkan `ticketCode`
+  static ParkingTicket? findActiveTicketByCode(String ticketCode) {
+    for (final t in activeTickets) {
+      if (t.ticketCode == ticketCode) return t;
+    }
+    return null;
+  }
 
   /// Menambah atau memperbarui tiket aktif berdasarkan `ticketCode` tanpa menimpa tiket mobil lain
   static void upsertActiveTicket(ParkingTicket ticket) {
@@ -227,6 +289,7 @@ class AuthStore {
 
   /// Mengosongkan seluruh state sesi aktif di memori (dipanggil saat buat akun baru / logout / ganti akun)
   static void _clearActiveSessionState({String userName = 'Pengguna'}) {
+    _cancelAllSilentAutoConfirmTimers();
     walletBalance = defaultInitialBalance;
     walletTransactions.clear();
     savedVehicles.clear();
@@ -341,6 +404,49 @@ class AuthStore {
     final hourlyRate = row['hourly_rate'] is int
         ? row['hourly_rate'] as int
         : (int.tryParse((row['hourly_rate'] ?? '5000').toString()) ?? 5000);
+    final extendHourlyRate = row['extend_hourly_rate'] is int
+        ? row['extend_hourly_rate'] as int
+        : (int.tryParse((row['extend_hourly_rate'] ?? '15000').toString()) ??
+              ParkingTicket.defaultExtendHourlyRate);
+    final overtimeHourlyRate = row['overtime_hourly_rate'] is int
+        ? row['overtime_hourly_rate'] as int
+        : (int.tryParse((row['overtime_hourly_rate'] ?? '20000').toString()) ??
+              ParkingTicket.defaultOvertimeHourlyRate);
+
+    final bookedDurationMins = row['booked_duration_minutes'] is int
+        ? row['booked_duration_minutes'] as int
+        : int.tryParse((row['booked_duration_minutes'] ?? '').toString());
+    final extendedMins = row['extended_minutes'] is int
+        ? row['extended_minutes'] as int
+        : (int.tryParse((row['extended_minutes'] ?? '0').toString()) ?? 0);
+    final totalDurationMins = row['parking_duration_minutes'] is int
+        ? row['parking_duration_minutes'] as int
+        : int.tryParse((row['parking_duration_minutes'] ?? '').toString());
+
+    final extendedHours = extendedMins > 0 ? (extendedMins / 60).ceil() : 0;
+    int totalBookedHours;
+    if (totalDurationMins != null && totalDurationMins > 0) {
+      totalBookedHours = (totalDurationMins / 60).ceil();
+    } else if (bookedDurationMins != null && bookedDurationMins > 0) {
+      totalBookedHours = ((bookedDurationMins + extendedMins) / 60).ceil();
+    } else {
+      totalBookedHours = 2 + extendedHours;
+    }
+    if (totalBookedHours < 1) totalBookedHours = 1;
+
+    final isPickupReq = row['is_pickup_requested'] == true || !isActive;
+    final officerName =
+        (row['valet_officer_name'] ?? 'Andi Saputra').toString();
+    final rawStatusText =
+        (row['status_text'] ?? (isActive ? 'Terparkir aman' : 'Selesai'))
+            .toString();
+    final statusLower = rawStatusText.toLowerCase();
+    final isWaiting = isActive &&
+        !isPickupReq &&
+        (statusLower.contains('menunggu') ||
+            statusLower.contains('drop') ||
+            statusLower.contains('antrean') ||
+            parkingArea.toLowerCase().contains('menunggu'));
 
     return ParkingTicket.createEmptyInitial().copyWith(
       ticketCode: (row['ticket_code'] ?? 'PV-081026-0248').toString(),
@@ -351,7 +457,7 @@ class AuthStore {
       parkingArea: parkingArea,
       shortSlot: parkingArea.contains('•')
           ? parkingArea.split('•').last.trim()
-          : parkingArea,
+          : (isWaiting ? 'Menunggu Slot' : parkingArea),
       vehicleName: (row['vehicle_name'] ?? 'Toyota Veloz').toString(),
       plateNumber: (row['plate_number'] ?? 'B 2148 SJD').toString(),
       vehicleSpecs: (row['vehicle_specs'] ?? 'Putih • 2024').toString(),
@@ -359,14 +465,21 @@ class AuthStore {
       entryTime: entryTime,
       shortEntryTime: '${formatRealTimeShortDate(startedAt)} • $startHour',
       startHour: startHour,
-      parkingStartedAt: startedAt,
+      parkingHours: totalBookedHours,
+      bookedHours: totalBookedHours,
+      extendedHours: extendedHours,
+      hourlyRate: hourlyRate,
+      extendHourlyRate: extendHourlyRate,
+      overtimeHourlyRate: overtimeHourlyRate,
+      valetFeeAmount: valetFee,
+      valetOfficerName: officerName,
+      parkingStartedAt: isWaiting ? null : startedAt,
+      clearParkingStartedAt: isWaiting,
       frozenElapsedSeconds: frozenSeconds,
       walletBalance: walletBalance,
-      statusText:
-          (row['status_text'] ?? (isActive ? 'Terparkir aman' : 'Selesai'))
-              .toString(),
+      statusText: rawStatusText,
       isActive: isActive,
-      isPickupRequested: !isActive,
+      isPickupRequested: isPickupReq,
       journeySteps: [
         VehicleJourneyStep(
           title:
@@ -375,10 +488,14 @@ class AuthStore {
           time: startHour,
         ),
         VehicleJourneyStep(
-          title: isActive
-              ? 'Terparkir aman • Timer parkir dimulai'
-              : 'Kendaraan selesai diambil (${ParkingTicket.formatRupiah(hourlyRate)}/jam)',
-          subtitle: parkingArea,
+          title: !isActive
+              ? 'Kendaraan selesai diambil (${ParkingTicket.formatRupiah(hourlyRate)}/jam)'
+              : (isWaiting
+                    ? 'Masuk antrean Mau Diparkir • Menunggu petugas'
+                    : 'Terparkir aman • Kuota $totalBookedHours jam dimulai'),
+          subtitle: isWaiting
+              ? 'Timer parkir mulai berjalan saat mobil diparkirkan petugas'
+              : parkingArea,
           time: startHour,
         ),
       ],
@@ -402,6 +519,40 @@ class AuthStore {
         _registeredUsers.removeWhere((u) => u.email == user.email);
         _registeredUsers.add(user);
       }
+
+      // Sinkronkan roster 5 petugas valet dari tabel `valet_officers` (1 petugas per 1 mall)
+      try {
+        final officerRows = await db.from('valet_officers').select();
+        if (officerRows.isNotEmpty) {
+          for (final r in officerRows) {
+            final name = (r['name'] ?? '').toString().trim();
+            final mallName = (r['mall_name'] ?? '').toString().trim();
+            if (name.isEmpty || mallName.isEmpty) continue;
+            final isActive = r['is_active'] != false;
+            final base =
+                ValetOfficerInfo.findByName(name) ??
+                ValetOfficerInfo.findByMall(mallName);
+            final parts = name
+                .split(RegExp(r'\s+'))
+                .where((p) => p.isNotEmpty)
+                .toList();
+            final initials = parts.length >= 2
+                ? '${parts[0][0]}${parts[1][0]}'.toUpperCase()
+                : (name.length >= 2 ? name.substring(0, 2).toUpperCase() : 'PV');
+            _officersByMall[mallName.toLowerCase()] = ValetOfficerInfo(
+              officerId: base?.officerId ?? 'PET-0810-05',
+              name: name,
+              initials: initials,
+              mallName: mallName,
+              phone: base?.phone ?? '0812-8877-6655',
+              shift: (r['shift'] ?? 'Shift 08.00–22.00 WIB').toString(),
+              shiftStartHour: 8,
+              shiftEndHour: 22,
+              isActive: isActive,
+            );
+          }
+        }
+      } catch (_) {}
     });
   }
 
@@ -466,6 +617,14 @@ class AuthStore {
         if (profile != null && profile['wallet_balance'] is int) {
           dbBalance = profile['wallet_balance'] as int;
         }
+        if (profile != null) {
+          final restoredAvatar = _decodePhotoBase64(
+            profile['profile_photo_base64'],
+          );
+          if (restoredAvatar != null) {
+            profilePhotoBytes = restoredAvatar;
+          }
+        }
 
         if (trxRows.isEmpty && dbBalance > 0) {
           // Jika akun baru sama sekali belum punya riwayat transaksi dompet tapi angkanya sempat terbawa dari bug lama,
@@ -497,10 +656,11 @@ class AuthStore {
         for (int i = 0; i < vehicleRows.length; i++) {
           final v = vehicleRows[i];
           final plate = (v['plate_number'] ?? '').toString().trim();
-          if (plate.isNotEmpty && seenPlates.contains(plate.toUpperCase())) {
+          final plateKey = normalizePlate(plate);
+          if (plateKey.isNotEmpty && seenPlates.contains(plateKey)) {
             continue;
           }
-          if (plate.isNotEmpty) seenPlates.add(plate.toUpperCase());
+          if (plateKey.isNotEmpty) seenPlates.add(plateKey);
           savedVehicles.add(
             SavedVehicle(
               id: (v['id'] ?? 'veh-$i').toString(),
@@ -508,9 +668,13 @@ class AuthStore {
               plateNumber: plate,
               color: (v['color'] ?? 'Putih').toString(),
               year: (v['year'] ?? '2024').toString(),
-              isPrimary: savedVehicles.isEmpty,
+              photoBytes: _decodePhotoBase64(v['photo_base64']),
+              isPrimary: v['is_primary'] == true,
             ),
           );
+        }
+        if (savedVehicles.isNotEmpty && !savedVehicles.any((v) => v.isPrimary)) {
+          savedVehicles[0] = savedVehicles[0].copyWith(isPrimary: true);
         }
 
         // 4. Muat Tiket Parkir Aktif & Riwayat Parkir khusus `cleanEmail` dari `tickets`
@@ -531,15 +695,22 @@ class AuthStore {
             fallbackUserName: userName,
           );
           final plateKey = normalizePlate(mapped.plateNumber);
+          final carPhoto = photoForPlate(mapped.plateNumber);
           if (mapped.isActive && !seenActivePlates.contains(plateKey)) {
             seenActivePlates.add(plateKey);
-            activeTickets.add(mapped.copyWith(walletBalance: walletBalance));
+            activeTickets.add(
+              mapped.copyWith(
+                walletBalance: walletBalance,
+                vehiclePhotoBytes: carPhoto,
+              ),
+            );
           } else {
             ticketHistory.add(
               mapped.copyWith(
                 isActive: false,
                 isPickupRequested: true,
                 statusText: mapped.isActive ? 'Selesai' : mapped.statusText,
+                vehiclePhotoBytes: carPhoto,
               ),
             );
           }
@@ -630,6 +801,242 @@ class AuthStore {
     });
   }
 
+  static bool _isRefreshingTickets = false;
+  static const Duration silentAutoConfirmDelay = Duration(minutes: 15);
+  static final Map<String, Timer> _silentAutoConfirmTimers = {};
+  static final Set<String> _userConfirmedCodes = {};
+
+  /// Menjadwalkan konfirmasi otomatis secara diam-diam (tanpa notifikasi ke user)
+  /// apabila 15 menit setelah petugas menyelesaikan serah terima, user belum menekan konfirmasi.
+  static void _scheduleSilentAutoConfirm(ParkingTicket ticket) {
+    final code = ticket.ticketCode;
+    if (_userConfirmedCodes.contains(code) ||
+        _silentAutoConfirmTimers.containsKey(code)) {
+      return;
+    }
+    _silentAutoConfirmTimers[code] = Timer(silentAutoConfirmDelay, () {
+      _silentAutoConfirmTimers.remove(code);
+      if (_userConfirmedCodes.contains(code)) return;
+      final current = findActiveTicketByCode(code);
+      if (current == null) return;
+      final now = DateTime.now();
+      final finishHour =
+          '${now.hour.toString().padLeft(2, '0')}.${now.minute.toString().padLeft(2, '0')}';
+      completeActiveTicket(
+        current.copyWith(
+          statusText: 'Selesai',
+          isActive: false,
+          isOfficerCompleted: true,
+          journeySteps: [
+            ...current.journeySteps,
+            VehicleJourneyStep(
+              title: 'Serah terima selesai',
+              subtitle: '${current.pickupLobby} • Dikonfirmasi oleh sistem',
+              time: finishHour,
+            ),
+          ],
+        ),
+      );
+    });
+  }
+
+  /// Mengecek langsung ke Supabase apakah petugas sudah menyelesaikan serah terima (Mau Diambil -> Selesai)
+  static Future<ParkingTicket?> checkOfficerHandoverStatus(
+    String ticketCode,
+  ) async {
+    final row = await _runDbOp((db) async {
+      return await db
+          .from('tickets')
+          .select()
+          .eq('ticket_code', ticketCode)
+          .maybeSingle();
+    });
+
+    if (row == null) return findActiveTicketByCode(ticketCode);
+
+    final isActiveInDb = row['is_active'] == true;
+    final statusInDb = (row['status_text'] ?? '').toString().toLowerCase();
+    final officerDone = !isActiveInDb || statusInDb.contains('selesai');
+    final officerName = (row['valet_officer_name'] ?? '').toString().trim();
+
+    final current = findActiveTicketByCode(ticketCode);
+    if (current == null) return null;
+
+    if (officerDone && !current.isOfficerCompleted) {
+      final updated = current.copyWith(
+        isOfficerCompleted: true,
+        statusText: 'Siap di lobi',
+        valetOfficerName:
+            officerName.isNotEmpty ? officerName : current.valetOfficerName,
+      );
+      upsertActiveTicket(updated);
+      _scheduleSilentAutoConfirm(updated);
+      return updated;
+    }
+
+    if (officerName.isNotEmpty && officerName != current.valetOfficerName) {
+      final updated = current.copyWith(valetOfficerName: officerName);
+      upsertActiveTicket(updated);
+      return updated;
+    }
+
+    return current;
+  }
+
+  static void _cancelAllSilentAutoConfirmTimers() {
+    for (final timer in _silentAutoConfirmTimers.values) {
+      timer.cancel();
+    }
+    _silentAutoConfirmTimers.clear();
+    _userConfirmedCodes.clear();
+  }
+
+  /// Menarik status terbaru tiket milik user dari Supabase secara real-time
+  /// (mis. ketika Petugas memindahkan mobil dari "Mau Diparkir" -> "Terparkir aman")
+  static Future<void> refreshActiveTicketsFromSupabase() async {
+    final user = currentUser;
+    if (user == null || _isLoadingUserSession || _isRefreshingTickets) return;
+    _isRefreshingTickets = true;
+
+    try {
+      final cleanEmail = user.email.trim().toLowerCase();
+      final userName = user.firstName;
+
+      await _runDbOp((db) async {
+        final ticketRows = await db
+            .from('tickets')
+            .select()
+            .eq('user_email', cleanEmail)
+            .order('created_at', ascending: false);
+
+        if (ticketRows.isEmpty) return;
+
+        final prevByCode = <String, ParkingTicket>{
+          for (final t in activeTickets) t.ticketCode: t,
+        };
+        final nextActive = <ParkingTicket>[];
+        final seenPlates = <String>{};
+        bool changed = false;
+
+        for (final row in ticketRows) {
+          final rawMap = Map<String, dynamic>.from(row);
+          final mapped = _ticketFromSupabaseRow(
+            rawMap,
+            fallbackUserName: userName,
+          );
+          final prev = prevByCode[mapped.ticketCode];
+
+          if (mapped.isActive) {
+            final plateKey = normalizePlate(mapped.plateNumber);
+            if (seenPlates.contains(plateKey)) continue;
+            seenPlates.add(plateKey);
+
+            // Pertahankan foto lokal & kuota jam jika kolom baru belum dimigrasi di DB
+            final hasDbDuration =
+                rawMap['booked_duration_minutes'] != null ||
+                rawMap['parking_duration_minutes'] != null;
+            final mergedBookedHours = hasDbDuration
+                ? mapped.bookedHours
+                : (prev?.bookedHours ?? mapped.bookedHours);
+            final mergedExtendedHours = rawMap['extended_minutes'] != null
+                ? mapped.extendedHours
+                : (prev?.extendedHours ?? mapped.extendedHours);
+
+            DateTime? resolvedStartedAt = mapped.parkingStartedAt;
+            bool clearStart = mapped.isWaitingForParking;
+            bool shouldSyncStartBack = false;
+
+            if (prev != null &&
+                prev.isWaitingForParking &&
+                !mapped.isWaitingForParking) {
+              // Baru saja diparkirkan oleh petugas! Mulai countdown dari detik ini
+              // jika petugas masih menyimpan timestamp booking lama.
+              final now = DateTime.now();
+              if (resolvedStartedAt == null ||
+                  now.difference(resolvedStartedAt).abs().inSeconds > 20) {
+                resolvedStartedAt = now;
+                shouldSyncStartBack = true;
+              }
+              clearStart = false;
+            } else if (prev != null &&
+                !prev.isWaitingForParking &&
+                !mapped.isWaitingForParking &&
+                prev.parkingStartedAt != null) {
+              // Pertahankan simulasi lokal / timestamp berjalan yang sudah ada
+              // kecuali server mengirim timestamp lebih baru (mis. reset dari petugas)
+              final remoteStart = mapped.parkingStartedAt;
+              if (remoteStart != null &&
+                  remoteStart.difference(prev.parkingStartedAt!).inSeconds.abs() <=
+                      2) {
+                resolvedStartedAt = prev.parkingStartedAt;
+              }
+            }
+
+            final merged = mapped.copyWith(
+              bookedHours: mergedBookedHours,
+              extendedHours: mergedExtendedHours,
+              parkingHours: mergedBookedHours,
+              vehiclePhotoBytes:
+                  prev?.vehiclePhotoBytes ?? photoForPlate(mapped.plateNumber),
+              parkingStartedAt: resolvedStartedAt,
+              clearParkingStartedAt: clearStart,
+              walletBalance: walletBalance,
+            );
+
+            if (prev == null ||
+                prev.statusText != merged.statusText ||
+                prev.parkingArea != merged.parkingArea ||
+                prev.isWaitingForParking != merged.isWaitingForParking ||
+                prev.isPickupRequested != merged.isPickupRequested ||
+                prev.bookedHours != merged.bookedHours ||
+                prev.valetOfficerName != merged.valetOfficerName) {
+              changed = true;
+            }
+
+            nextActive.add(merged);
+
+            if (shouldSyncStartBack) {
+              syncActiveTicketToSupabase(merged);
+            }
+          } else if (prev != null) {
+            // Petugas sudah menyelesaikan serah terima di terminal petugas (is_active = false, status = Selesai)
+            if (prev.isPickupRequested &&
+                !_userConfirmedCodes.contains(mapped.ticketCode)) {
+              // Tahan di daftar aktif user dengan isOfficerCompleted = true agar user bisa klik Konfirmasi,
+              // sekaligus jalankan timer konfirmasi otomatis diam-diam 15 menit jika user lupa konfirmasi.
+              final readyForConfirm = prev.copyWith(
+                isOfficerCompleted: true,
+                statusText: 'Siap di lobi',
+                valetOfficerName: mapped.valetOfficerName,
+                walletBalance: walletBalance,
+              );
+              if (!prev.isOfficerCompleted) {
+                changed = true;
+              }
+              nextActive.add(readyForConfirm);
+              _scheduleSilentAutoConfirm(readyForConfirm);
+            } else {
+              changed = true;
+              if (!ticketHistory.any((h) => h.ticketCode == mapped.ticketCode)) {
+                ticketHistory.insert(0, mapped);
+              }
+            }
+          }
+        }
+
+        if (changed || nextActive.length != activeTickets.length) {
+          activeTickets
+            ..clear()
+            ..addAll(nextActive);
+          _saveCurrentToUserSnapshot();
+          _notifySessionChanged();
+        }
+      });
+    } finally {
+      _isRefreshingTickets = false;
+    }
+  }
+
   /// Memastikan jika user sudah login tapi data lokal belum dimuat dari Supabase,
   /// otomatis menarik data khusus milik user tersebut dari Supabase
   static void ensureSessionLoaded() {
@@ -649,36 +1056,108 @@ class AuthStore {
 
     final userEmail = user.email.trim().toLowerCase();
     final mallOccupied = occupiedSlotsForMall(ticket.locationName);
+    final startedAt = (ticket.parkingStartedAt ?? DateTime.now()).toUtc();
+    final bookedDurationMins = ticket.initialBookedHours * 60;
+    final extendedMins = ticket.extendedHours * 60;
+    final totalDurationMins = bookedDurationMins + extendedMins;
+    final expiresAt = startedAt.add(Duration(minutes: totalDurationMins));
+
     _saveCurrentToUserSnapshot();
+
+    final basePayload = <String, dynamic>{
+      'ticket_code': ticket.ticketCode,
+      'user_email': userEmail,
+      'location_name': ticket.locationName,
+      'pickup_lobby': ticket.pickupLobby,
+      'vehicle_name': ticket.vehicleName,
+      'plate_number': ticket.plateNumber,
+      'vehicle_specs': ticket.vehicleSpecs,
+      'vehicle_size': ticket.vehicleSize.name,
+      'entry_time': ticket.entryTime,
+      'parking_area': ticket.parkingArea,
+      'valet_fee': ticket.valetFeeAmount,
+      'hourly_rate': ticket.hourlyRate,
+      'status_text': ticket.statusText,
+      'is_active': ticket.isActive,
+      'is_pickup_requested': ticket.isPickupRequested,
+      'valet_officer_name': ticket.valetOfficerName,
+      'payment_status': 'Lunas',
+      'parking_started_at': startedAt.toIso8601String(),
+      'frozen_elapsed_seconds': ticket.frozenElapsedSeconds,
+    };
+
+    final fullPayload = <String, dynamic>{
+      ...basePayload,
+      'booked_duration_minutes': bookedDurationMins,
+      'extended_minutes': extendedMins,
+      'parking_duration_minutes': totalDurationMins,
+      'expires_at': ticket.isWaitingForParking
+          ? null
+          : expiresAt.toIso8601String(),
+      'parking_expires_at': ticket.isWaitingForParking
+          ? null
+          : expiresAt.toIso8601String(),
+      'extend_hourly_rate': ticket.extendHourlyRate,
+      'overtime_hourly_rate': ticket.overtimeHourlyRate,
+    };
 
     unawaited(() async {
       await _runDbOp((db) async {
-        await db.from('tickets').upsert({
-          'ticket_code': ticket.ticketCode,
-          'user_email': userEmail,
-          'location_name': ticket.locationName,
-          'pickup_lobby': ticket.pickupLobby,
-          'vehicle_name': ticket.vehicleName,
-          'plate_number': ticket.plateNumber,
-          'vehicle_specs': ticket.vehicleSpecs,
-          'vehicle_size': ticket.vehicleSize.name,
-          'entry_time': ticket.entryTime,
-          'parking_area': ticket.parkingArea,
-          'valet_fee': ticket.valetFeeAmount,
-          'hourly_rate': ticket.hourlyRate,
-          'status_text': ticket.statusText,
-          'is_active': ticket.isActive,
-          'is_pickup_requested': ticket.isPickupRequested,
-          'valet_officer_name': ticket.valetOfficerName,
-          'parking_started_at':
-              (ticket.parkingStartedAt ?? DateTime.now()).toIso8601String(),
-          'frozen_elapsed_seconds': ticket.frozenElapsedSeconds,
-        }, onConflict: 'ticket_code');
+        try {
+          await db.from('tickets').upsert(
+                fullPayload,
+                onConflict: 'ticket_code',
+              );
+        } catch (e) {
+          debugPrint(
+            'Full ticket payload upsert fallback (migrasi SQL belum dijalankan): $e',
+          );
+          await db.from('tickets').upsert(
+                basePayload,
+                onConflict: 'ticket_code',
+              );
+        }
 
         await db
             .from('malls')
             .update({'occupied_slots': mallOccupied})
             .eq('name', ticket.locationName);
+      });
+    }());
+  }
+
+  /// Mencatat perpanjangan waktu secara atomik via RPC `extend_parking_ticket`
+  /// (mengisi ledger `ticket_extensions` + memperbarui `tickets.extension_history` untuk Admin & Petugas)
+  static void syncTicketExtensionToSupabase({
+    required ParkingTicket ticket,
+    required int addedHours,
+    required int feeAmount,
+    required String paymentMethod,
+  }) {
+    final user = currentUser;
+    if (!ticket.isActive || user == null || addedHours <= 0) return;
+
+    _saveCurrentToUserSnapshot();
+    final addedMinutes = addedHours * 60;
+
+    unawaited(() async {
+      await _runDbOp((db) async {
+        try {
+          await db.rpc(
+            'extend_parking_ticket',
+            params: {
+              'p_ticket_code': ticket.ticketCode,
+              'p_added_minutes': addedMinutes,
+              'p_payment_method': paymentMethod,
+              'p_source': 'Aplikasi User',
+            },
+          );
+        } catch (e) {
+          debugPrint(
+            'RPC extend_parking_ticket fallback (migrasi SQL belum dijalankan): $e',
+          );
+          syncActiveTicketToSupabase(ticket);
+        }
       });
     }());
   }
@@ -739,13 +1218,17 @@ class AuthStore {
 
   /// Dipanggil saat kendaraan diambil & dibayar (hanya menyelesaikan tiket mobil ini tanpa mengganggu tiket mobil lain)
   static ParkingTicket completeActiveTicket(ParkingTicket completed) {
+    _silentAutoConfirmTimers.remove(completed.ticketCode)?.cancel();
+    _userConfirmedCodes.add(completed.ticketCode);
     releaseValetSlot(completed.locationName);
     final finished = completed.copyWith(
       isActive: false,
       isPickupRequested: true,
+      isOfficerCompleted: true,
       statusText: 'Selesai',
     );
     activeTickets.removeWhere((t) => t.ticketCode == finished.ticketCode);
+    ticketHistory.removeWhere((t) => t.ticketCode == finished.ticketCode);
     ticketHistory.insert(0, finished);
     _saveCurrentToUserSnapshot();
 
@@ -897,6 +1380,28 @@ class AuthStore {
   static Uint8List? profilePhotoBytes;
   static bool serviceNotificationsEnabled = true;
 
+  /// Menyimpan / menghapus foto profil user ke kolom `profiles.profile_photo_base64` di Supabase
+  static void updateProfilePhoto(Uint8List? bytes) {
+    profilePhotoBytes = bytes;
+    _saveCurrentToUserSnapshot();
+    final user = currentUser;
+    if (user != null) {
+      final userEmail = user.email.trim().toLowerCase();
+      final photoB64 = bytes != null ? base64Encode(bytes) : null;
+      unawaited(() async {
+        await _runDbOp((db) async {
+          try {
+            await db
+                .from('profiles')
+                .update({'profile_photo_base64': photoB64})
+                .eq('email', userEmail);
+          } catch (_) {}
+        });
+      }());
+    }
+    _notifySessionChanged();
+  }
+
   static void updateProfile({
     required String fullName,
     required String phone,
@@ -1033,19 +1538,78 @@ class AuthStore {
     return true;
   }
 
+  /// Mencatat pembayaran eksternal (QRIS / E-Wallet / Virtual Account via Midtrans Sandbox)
+  /// ke tabel `wallet_transactions` di Supabase agar langsung masuk ke laporan Transaksi Admin Web
+  /// tanpa mengurangi saldo Dompet PARVE user.
+  static void recordExternalPaymentTransaction({
+    required int amount,
+    required String title,
+    required String subtitle,
+    required String paymentMethod,
+  }) {
+    if (amount <= 0) return;
+    final trx = WalletTransaction(
+      id: 'trx-${DateTime.now().millisecondsSinceEpoch}',
+      title: title,
+      subtitle: '$subtitle • $paymentMethod',
+      dateGroup: formatRealTimeFullDate(),
+      amount: amount,
+      isCredit: false,
+    );
+    walletTransactions.insert(0, trx);
+    _saveCurrentToUserSnapshot();
+
+    final user = currentUser;
+    if (user != null) {
+      final userEmail = user.email.trim().toLowerCase();
+      final basePayload = <String, dynamic>{
+        'user_email': userEmail,
+        'title': trx.title,
+        'subtitle': trx.subtitle,
+        'amount_text': trx.formattedSignedAmount,
+        'is_credit': false,
+      };
+      final fullPayload = <String, dynamic>{
+        ...basePayload,
+        'amount': trx.amount,
+        'payment_method': paymentMethod,
+      };
+      unawaited(() async {
+        await _runDbOp((db) async {
+          try {
+            await db.from('wallet_transactions').insert(fullPayload);
+          } catch (_) {
+            await db.from('wallet_transactions').insert(basePayload);
+          }
+        });
+      }());
+    }
+    _notifySessionChanged();
+  }
+
   static void _syncWalletToSupabase(WalletTransaction trx) {
     final user = currentUser;
     if (user == null) return;
     final userEmail = user.email.trim().toLowerCase();
+    final basePayload = <String, dynamic>{
+      'user_email': userEmail,
+      'title': trx.title,
+      'subtitle': trx.subtitle,
+      'amount_text': trx.formattedSignedAmount,
+      'is_credit': trx.isCredit,
+    };
+    final fullPayload = <String, dynamic>{
+      ...basePayload,
+      'amount': trx.amount,
+      'payment_method': trx.isCredit ? 'Top-Up' : 'Dompet PARVE',
+    };
     unawaited(() async {
       await _runDbOp((db) async {
-        await db.from('wallet_transactions').insert({
-          'user_email': userEmail,
-          'title': trx.title,
-          'subtitle': trx.subtitle,
-          'amount_text': trx.formattedSignedAmount,
-          'is_credit': trx.isCredit,
-        });
+        try {
+          await db.from('wallet_transactions').insert(fullPayload);
+        } catch (_) {
+          await db.from('wallet_transactions').insert(basePayload);
+        }
         await db
             .from('profiles')
             .update({'wallet_balance': walletBalance})
@@ -1084,6 +1648,7 @@ class AuthStore {
 
   static void addOrUpdateVehicle(SavedVehicle vehicle) {
     final idx = savedVehicles.indexWhere((v) => v.id == vehicle.id);
+    final oldPlate = idx >= 0 ? savedVehicles[idx].plateNumber : null;
     if (vehicle.isPrimary) {
       for (int i = 0; i < savedVehicles.length; i++) {
         savedVehicles[i] = savedVehicles[i].copyWith(isPrimary: false);
@@ -1097,21 +1662,75 @@ class AuthStore {
     if (!savedVehicles.any((v) => v.isPrimary) && savedVehicles.isNotEmpty) {
       savedVehicles[0] = savedVehicles[0].copyWith(isPrimary: true);
     }
+
+    // Ikut perbarui foto pada tiket aktif dengan plat nomor yang sama
+    final targetPlateKey = normalizePlate(vehicle.plateNumber);
+    for (int i = 0; i < activeTickets.length; i++) {
+      if (normalizePlate(activeTickets[i].plateNumber) == targetPlateKey) {
+        activeTickets[i] = activeTickets[i].copyWith(
+          vehiclePhotoBytes: vehicle.photoBytes,
+        );
+      }
+    }
+
     syncTicketWithPrimaryVehicle();
     _saveCurrentToUserSnapshot();
 
     final user = currentUser;
     if (user != null) {
       final userEmail = user.email.trim().toLowerCase();
+      final photoB64 = vehicle.photoBytes != null
+          ? base64Encode(vehicle.photoBytes!)
+          : null;
+      final basePayload = <String, dynamic>{
+        'user_email': userEmail,
+        'name': vehicle.name,
+        'plate_number': vehicle.plateNumber,
+        'color': vehicle.color,
+        'year': vehicle.year,
+      };
+      final fullPayload = <String, dynamic>{
+        ...basePayload,
+        'is_primary': vehicle.isPrimary,
+        'photo_base64': ?photoB64,
+      };
+
       unawaited(() async {
         await _runDbOp((db) async {
-          await db.from('vehicles').insert({
-            'user_email': userEmail,
-            'name': vehicle.name,
-            'plate_number': vehicle.plateNumber,
-            'color': vehicle.color,
-            'year': vehicle.year,
-          });
+          // Cek apakah kendaraan ini sudah ada di tabel `vehicles` (berdasarkan plat lama / baru)
+          final existingRows = await db
+              .from('vehicles')
+              .select('id, plate_number')
+              .eq('user_email', userEmail);
+
+          String? existingDbId;
+          for (final r in existingRows) {
+            final rowPlate = normalizePlate((r['plate_number'] ?? '').toString());
+            final rowId = (r['id'] ?? '').toString();
+            if (rowId == vehicle.id ||
+                rowPlate == targetPlateKey ||
+                (oldPlate != null && rowPlate == normalizePlate(oldPlate))) {
+              existingDbId = rowId;
+              break;
+            }
+          }
+
+          Future<void> writePayload(Map<String, dynamic> payload) async {
+            if (existingDbId != null && existingDbId.isNotEmpty) {
+              await db.from('vehicles').update(payload).eq('id', existingDbId);
+            } else {
+              await db.from('vehicles').insert(payload);
+            }
+          }
+
+          try {
+            await writePayload(fullPayload);
+          } catch (e) {
+            debugPrint(
+              'Vehicles photo_base64 fallback (jalankan SQL migration 0004): $e',
+            );
+            await writePayload(basePayload);
+          }
         });
       }());
     }
@@ -1237,6 +1856,7 @@ class AuthStore {
   }
 
   static void reset() {
+    _cancelAllSilentAutoConfirmTimers();
     _registeredUsers.clear();
     _perUserSessions.clear();
     currentUser = null;

@@ -122,9 +122,9 @@ class _PesanValetScreenState extends State<PesanValetScreen> {
                   ),
                   subtitle: Text(
                     loc.canBookValet
-                        ? '${loc.lobbySubtitle} • ${loc.availableSlots}/${loc.totalSlots} slot tersedia'
+                        ? '${loc.lobbySubtitle} • ${loc.availableSlots}/${loc.totalSlots} slot • Petugas ${loc.assignedOfficer?.name ?? "-"}'
                         : '${loc.lobbySubtitle} • ${loc.parkingStatusLabel}',
-                    style: TextStyle(color: AppColors.textMuted, fontSize: 12.2),
+                    style: TextStyle(color: AppColors.textMuted, fontSize: 12.0),
                   ),
                   trailing: loc.id == _selectedLocation.id
                       ? Icon(
@@ -334,6 +334,48 @@ class _PesanValetScreenState extends State<PesanValetScreen> {
   }
 
   void _goToPayment() {
+    if (!_selectedLocation.canBookValet) {
+      final isNoOfficer = !_selectedLocation.isOfficerOnDuty ||
+          !_selectedLocation.isMallOpen;
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+          title: Text(
+            isNoOfficer
+                ? 'Belum ada petugas valet bertugas'
+                : 'Slot valet sedang penuh',
+            style: TextStyle(
+              color: AppColors.darkPrimary,
+              fontSize: 16.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          content: Text(
+            isNoOfficer
+                ? 'Layanan parkir valet di ${_selectedLocation.name} belum tersedia karena belum ada petugas yang bertugas.\n\n'
+                    'Petugas valet bertugas setiap hari mulai pukul 08.00 – 22.00 WIB mengikuti waktu real-time.'
+                : 'Seluruh 15 slot parkir valet di ${_selectedLocation.name} sedang terisi penuh.',
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 13.0,
+              height: 1.45,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Mengerti'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
     if (AuthStore.savedVehicles.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -518,12 +560,19 @@ class _PesanValetScreenState extends State<PesanValetScreen> {
                 ),
               ),
               BookingStickyBottomBar(
-                icon: conflictTicket != null
-                    ? Icons.swap_horiz_rounded
-                    : Icons.arrow_forward_rounded,
-                label: conflictTicket != null
-                    ? 'Mobil ini sedang aktif · Pilih mobil lain'
-                    : 'Lanjut ke pembayaran · ${ParkingTicket.formatRupiah(_totalUpfrontFee)}',
+                icon: !_selectedLocation.canBookValet
+                    ? Icons.schedule_rounded
+                    : (conflictTicket != null
+                          ? Icons.swap_horiz_rounded
+                          : Icons.arrow_forward_rounded),
+                label: !_selectedLocation.canBookValet
+                    ? (!_selectedLocation.isOfficerOnDuty ||
+                              !_selectedLocation.isMallOpen
+                          ? 'Petugas belum bertugas · Buka 08.00 WIB'
+                          : 'Slot valet penuh di lokasi ini')
+                    : (conflictTicket != null
+                          ? 'Mobil ini sedang aktif · Pilih mobil lain'
+                          : 'Lanjut ke pembayaran · ${ParkingTicket.formatRupiah(_totalUpfrontFee)}'),
                 onTap: _goToPayment,
               ),
             ],
@@ -668,13 +717,69 @@ class _PesanValetScreenState extends State<PesanValetScreen> {
             ],
           ),
           const SizedBox(height: 13),
+          Builder(
+            builder: (_) {
+              final officer = _selectedLocation.assignedOfficer;
+              final onDuty = _selectedLocation.isOfficerOnDuty &&
+                  _selectedLocation.isMallOpen;
+              return Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: onDuty
+                      ? AppColors.surfaceSubtle
+                      : (AppColors.isDark
+                            ? const Color(0xFF331D1D)
+                            : const Color(0xFFFDECEC)),
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(
+                    color: onDuty
+                        ? AppColors.cardBorder
+                        : const Color(0xFFE05252).withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      onDuty
+                          ? Icons.badge_outlined
+                          : Icons.person_off_outlined,
+                      size: 16,
+                      color: onDuty
+                          ? AppColors.navActive
+                          : const Color(0xFFD93838),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        onDuty && officer != null
+                            ? 'Petugas bertugas: ${officer.name} (${officer.officerId}) • 08.00–22.00 WIB'
+                            : 'Tidak ada petugas bertugas saat ini • Valet buka 08.00 WIB (real-time)',
+                        style: TextStyle(
+                          color: onDuty
+                              ? AppColors.darkPrimary
+                              : const Color(0xFFD93838),
+                          fontSize: 11.4,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 11),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               StatusBadge(
-                text:
-                    'Valet tersedia • ${_selectedLocation.availableSlots} slot',
-                isActive: true,
+                text: _selectedLocation.canBookValet
+                    ? 'Valet tersedia • ${_selectedLocation.availableSlots} slot'
+                    : _selectedLocation.parkingStatusLabel,
+                isActive: _selectedLocation.canBookValet,
               ),
               GestureDetector(
                 onTap: _pickLocation,
