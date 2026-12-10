@@ -131,4 +131,4 @@ kelompok 9 :
 2. Calvin Ananta Pratama
 3. Fahmi Hartanto
 4. Hamadah Hilmi
-5.
+5. Ariel Zaidan
