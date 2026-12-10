@@ -128,7 +128,7 @@ git checkout admin-website
 
 kelompok 9 :
 1. M. Faurel Al Farizi
-2.
-3.
-4.
+2. Calvin Ananta Pratama
+3. Fahmi Hartanto
+4. Hamadah Hilmi
 5.
